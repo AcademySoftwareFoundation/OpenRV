@@ -14,7 +14,7 @@ OCIO                : 2.5.0
 OpenEXR             : 3.4.3
 OpenSSL             : 3.5.10
 Python              : 3.13.18
-Qt                  : 6.8.3 ** RV Still on 6.5.3 pending work
+Qt                  : 6.8.3
 GCC                 : 14.2        (gcc-toolset-14, Rocky 8.10+ / 9.5+)
 
 Config manager repo : powertools  (Rocky 8)
