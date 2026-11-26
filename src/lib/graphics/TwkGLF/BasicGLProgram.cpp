@@ -302,4 +302,6 @@ namespace TwkGLF
 
     const GLProgram* texturePaintStrokeGLProgram() { return basicGLProgram(TextureVertex_glsl, StampPaintFrag_glsl); }
 
+    const GLProgram* texturePaintStrokeGLProgram() { return basicGLProgram(TextureVertex_glsl, StampPaintFrag_glsl); }
+
 } // namespace TwkGLF
