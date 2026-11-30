@@ -442,6 +442,26 @@ namespace IPCore
                 const auto& ghost = localCommand->ghostColor;
                 return {ghost.x, ghost.y, ghost.z, color.w * ghost.w};
             }
+
+            Vec3f dodgeBurnGain(const Command& command, PolyLine::StampBlendMode blendMode, const Color& color)
+            {
+                const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(&command);
+                if (localCommand != nullptr && localCommand->ghostOn)
+                {
+                    const auto& ghost = localCommand->ghostColor;
+                    return {ghost.x, ghost.y, ghost.z};
+                }
+
+                constexpr float kMaxDodgeFactor = 2.0f;
+                constexpr float kMinBurnFactor = 0.25f;
+
+                const float intensity = color.w;
+                const bool isDodge = blendMode == PolyLine::StampBlendMode::Dodge;
+                const float fullOpacityFactor = isDodge ? kMaxDodgeFactor : kMinBurnFactor;
+                const float factor = 1.0f + (intensity * (fullOpacityFactor - 1.0f));
+
+                return {color.x * factor, color.y * factor, color.z * factor};
+            }
         } // namespace
 
         void PolyLine::execute(CommandContext& context) const
