@@ -185,7 +185,8 @@ namespace IPCore
             {
                 Normal,
                 Eraser,
-                Additive
+                Dodge,
+                Burn
             };
 
             explicit PolyLine(const Vec2* vector2d = nullptr, size_t npoints = 0, float width = 0, Color color = Color(0.0),

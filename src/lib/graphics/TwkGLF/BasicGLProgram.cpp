@@ -33,6 +33,7 @@ extern const char* EraseFrag_glsl;
 extern const char* SoftEraseFrag_glsl;
 extern const char* StampPaintFrag_glsl;
 extern const char* StampEraseFrag_glsl;
+extern const char* StampDodgeBurnFrag_glsl;
 extern const char* CloneVertex_glsl;
 extern const char* CloneFrag_glsl;
 extern const char* SoftCloneFrag_glsl;
@@ -301,5 +302,7 @@ namespace TwkGLF
     const GLProgram* texturePaintEraseGLProgram() { return basicGLProgram(TextureVertex_glsl, StampEraseFrag_glsl); }
 
     const GLProgram* texturePaintStrokeGLProgram() { return basicGLProgram(TextureVertex_glsl, StampPaintFrag_glsl); }
+
+    const GLProgram* texturePaintDodgeBurnGLProgram() { return basicGLProgram(TextureVertex_glsl, StampDodgeBurnFrag_glsl); }
 
 } // namespace TwkGLF

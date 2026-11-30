@@ -542,9 +542,16 @@ namespace IPCore
                     break;
                 }
                 case StampBlendMode::Normal:
-                case StampBlendMode::Additive:
                 {
                     compositeStroke(context, texturePaintStrokeGLProgram(), pcolor[3], nullptr);
+                    break;
+                }
+                case StampBlendMode::Dodge:
+                {
+                    break;
+                }
+                case StampBlendMode::Burn:
+                {
                     break;
                 }
                 }
