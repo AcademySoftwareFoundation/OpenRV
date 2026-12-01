@@ -30,12 +30,18 @@ class _ViewKeyForwarder(QtCore.QObject):
     """Sends key events the dock widgets ignore to RV's view, so hotkeys keep working while the dock is focused.
 
     On macOS, clicking the floating dock makes it the active window. The Session Manager dock does the same.
+
+    Keys are not forwarded while a text field has focus: a line edit ignores Enter, Escape and the arrow keys
+    by design, and forwarding Enter opened RV's "Go To Frame" prompt, so the next click on the view was
+    swallowed as "Cancelled" instead of drawing.
     """
 
     _KEY_EVENTS = frozenset({QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease})
 
     def eventFilter(self, obj, event):
         if event.type() not in self._KEY_EVENTS:
+            return False
+        if isinstance(QtWidgets.QApplication.focusWidget(), (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)):
             return False
         view = qtutils.sessionGLView()
         return view is not None and view.eventFilter(obj, event)
