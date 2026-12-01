@@ -12,6 +12,7 @@
 #include <QSurfaceFormat>
 #include <QImage>
 #include <QSize>
+#include <string>
 
 class QOpenGLContext;
 class QWindow;
@@ -21,6 +22,10 @@ namespace Rv
     class RvDocument;
     class QTGLVideoDevice;
     class GLWindow;
+
+    // -debug gpu helpers shared by GLView and GLWindow.
+    std::string glDebugEnvOrUnset(const char* name);
+    std::string glDebugFormatSummary(const QSurfaceFormat& format);
 
     //
     //  GLView
@@ -60,6 +65,9 @@ namespace Rv
         QSurfaceFormat format() const;
         void makeCurrent();
 
+        // Create the viewport's GL context now so startup GL setup lands in it.
+        void ensureViewportContext();
+
         //  Compatibility shim for the former QOpenGLWidget::isValid(): the
         //  native GL window is created up-front, so the viewport is considered
         //  valid once the window exists.
@@ -68,6 +76,10 @@ namespace Rv
         void absolutePosition(int& x, int& y) const;
 
         void stopProcessingEvents();
+
+        //  Forwards key and shortcut events of a watched object to RV's event
+        //  system (e.g. the Session Manager dock, via mainViewWidget()).
+        bool eventFilter(QObject* object, QEvent* event) override;
 
         bool firstPaintCompleted() const;
 
@@ -108,7 +120,9 @@ namespace Rv
         void reattachGLWindow();
 
     protected:
+        bool event(QEvent* event) override;
         void showEvent(QShowEvent*) override;
+        void resizeEvent(QResizeEvent* event) override;
 
     private:
         RvDocument* m_doc;

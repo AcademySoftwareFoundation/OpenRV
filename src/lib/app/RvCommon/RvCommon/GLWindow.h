@@ -61,6 +61,8 @@ namespace Rv
 
         bool event(QEvent*) override;
 
+        bool eventFilter(QObject* object, QEvent* event) override;
+
         bool firstPaintCompleted() const { return m_firstPaintCompleted; }
 
         // Absolute (global) top-left position of the surface in pixels.
@@ -79,22 +81,31 @@ namespace Rv
         void paintGL() override;
 
     private:
-        RvDocument* m_doc;
-        QTGLVideoDevice* m_videoDevice;
-        unsigned int m_lastKey;
-        QEvent::Type m_lastKeyType;
+        //  Re-establish the surface when the device pixel ratio changes
+        //  without a change of logical size. See the definition.
+        void syncDevicePixelRatio();
+
+        void onFrameSwapped();
+
+        RvDocument* m_doc{nullptr};
+        QTGLVideoDevice* m_videoDevice{nullptr};
+        unsigned int m_lastKey{0};
+        QEvent::Type m_lastKeyType{QEvent::None};
         Timer m_activityTimer;
         QTimer m_eventProcessingTimer;
-        bool m_userActive;
+        bool m_userActive{true};
         Timer m_activationTimer;
-        bool m_firstPaintCompleted;
-        int m_red;
-        int m_green;
-        int m_blue;
-        int m_alpha;
-        bool m_postFirstNonEmptyRender;
-        bool m_stopProcessingEvents;
-        QOpenGLContext* m_sharedContext;
+        bool m_firstPaintCompleted{false};
+        int m_red{0};
+        int m_green{0};
+        int m_blue{0};
+        int m_alpha{0};
+        bool m_postFirstNonEmptyRender{false};
+        bool m_stopProcessingEvents{false};
+        float m_devicePixelRatio{1.0f};
+        bool m_syncingDevicePixelRatio{false};
+        bool m_profilingSwapPending{false};
+        bool m_syncSamplePending{false};
     };
 
 } // namespace Rv
