@@ -206,7 +206,6 @@ class AnnotateDrawEngine:
             ("stylus-pen--push", self.on_push, "Start shape/text (stylus)"),
             ("stylus-pen--drag", self.on_drag, "Update shape (stylus)"),
             ("stylus-pen--release", self.on_release, "Commit shape (stylus)"),
-            ("stylus-pen--double", self.on_double_click, "Select word (text, stylus)"),
             ("stylus-pen--shift--push", push_constrained, "Start shape (stylus, constrained)"),
             ("stylus-pen--shift--drag", drag_constrained, "Update shape (stylus, constrained)"),
             ("stylus-pen--shift--release", release_constrained, "Commit shape (stylus, constrained)"),
@@ -753,9 +752,11 @@ class AnnotateDrawEngine:
             return
         self._on_draw_started()
         if tool == constants.Tool.TEXT:
-            if not constrained and self._is_triple_click(event):
+            if constrained:
+                return
+            if self._is_triple_click(event):
                 self._select_all_text()
-            elif not constrained and not self._place_text_cursor(event):
+            elif not self._place_text_cursor(event):
                 self._start_text(event)
             return
         if tool in constants.BRUSH_TOOLS:
