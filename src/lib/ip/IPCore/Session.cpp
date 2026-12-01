@@ -22,6 +22,7 @@
 #include <IPCore/NodeManager.h>
 #include <IPCore/FBCache.h>
 #include <TwkApp/Event.h>
+#include <TwkGLF/GLContextScope.h>
 #include <TwkContainer/GTOReader.h>
 #include <TwkContainer/GTOWriter.h>
 #include <TwkContainer/PropertyContainer.h>
@@ -232,11 +233,9 @@ namespace IPCore
 
         virtual ~AuxAudioRenderer() {}
 
-        virtual void* audioForFrame(int frame, size_t index, size_t& n) const;
+        void* audioForFrame(int frame, size_t index, size_t& n) const override;
 
-        virtual bool isAvailable() const { return session->isUpdating(); }
-
-        // virtual bool isAvailable() const { return session->isPlaying(); }
+        [[nodiscard]] bool isAvailable() const override { return session->isPlaying() || session->isScrubbingAudio(); }
 
         Session* session;
     };
@@ -741,7 +740,7 @@ namespace IPCore
             else if (name == "threads")
                 stl_ext::thread_group::debug_all(true);
             else if (name == "gpu")
-                ImageRenderer::reportGL(true);
+                ImageRenderer::debugGpu(true);
             else if (name == "audio")
                 AudioRenderer::setDebug(true);
             else if (name == "audioverbose")
@@ -1144,6 +1143,11 @@ namespace IPCore
 
     void Session::clearVideoDeviceCaches()
     {
+        //
+        //  Runs from RenderContextChangeEvent and shutdown, outside a render.
+        //
+        const TwkGLF::GLContextScope contextScope(dynamic_cast<const TwkGLF::GLVideoDevice*>(m_controlVideoDevice));
+
         if (m_controlVideoDevice)
             m_controlVideoDevice->clearCaches();
         if (m_outputVideoDevice)
@@ -1156,6 +1160,11 @@ namespace IPCore
     {
         if (d == m_outputVideoDevice || d == m_controlVideoDevice)
         {
+            //
+            //  Arrives from a resize, outside a render.
+            //
+            const TwkGLF::GLContextScope contextScope(dynamic_cast<const TwkGLF::GLVideoDevice*>(d));
+
             m_renderer->flushImageFBOs();
         }
 
@@ -3562,7 +3571,7 @@ namespace IPCore
             {
                 stop("buffering");
                 if (!m_wrapping)
-                    setFrameInternal(currentFrame);
+                    setFrameInternal(currentFrame, "buffering");
 
                 if (playing)
                 {
@@ -4195,7 +4204,7 @@ namespace IPCore
                 {
                     stop("buffering");
                     if (!m_wrapping)
-                        setFrameInternal(currentFrame);
+                        setFrameInternal(currentFrame, "buffering");
 
                     if (playing)
                     {
@@ -4801,7 +4810,7 @@ namespace IPCore
 
     void Session::userRender(const VideoDevice* d, const char* eventName, const string& contents)
     {
-        if (ImageRenderer::reportGL())
+        if (ImageRenderer::debugGpu())
         {
             // these calls are expensive should only be called in debug mode
 
@@ -4825,7 +4834,7 @@ namespace IPCore
 
         m_currentSession = s;
 
-        if (ImageRenderer::reportGL())
+        if (ImageRenderer::debugGpu())
         {
             if (GLuint err = glGetError())
             {

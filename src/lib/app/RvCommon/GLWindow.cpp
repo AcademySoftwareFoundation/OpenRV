@@ -19,52 +19,171 @@
 #include <RvCommon/RvDocument.h>
 #include <RvApp/Options.h>
 #include <IPCore/Session.h>
+#include <IPCore/ImageRenderer.h>
 #include <TwkApp/Event.h>
 #include <TwkApp/VideoDevice.h>
 #include <TwkGLF/GLVideoDevice.h>
 #include <QOpenGLContext>
-#include <QtGui/QGuiApplication>
 #include <QKeyEvent>
 #include <QResizeEvent>
 #include <QtWidgets/QMenu>
+#include <QtWidgets/QApplication>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QScreen>
+#include <cmath>
 #include <iostream>
 #include <sstream>
 
 namespace Rv
 {
+
+    namespace
+    {
+        //  Sets a flag for the duration of a scope. Declare it as a named
+        //  local: an unnamed temporary guards nothing.
+        struct ScopedFlag
+        {
+            explicit ScopedFlag(bool& f)
+                : m_flag(f)
+            {
+                m_flag = true;
+            }
+
+            ~ScopedFlag() { m_flag = false; }
+
+            ScopedFlag(const ScopedFlag&) = delete;
+            ScopedFlag& operator=(const ScopedFlag&) = delete;
+
+            bool& m_flag;
+        };
+
+        //  -debug gpu frame-time accumulators, mirroring VulkanWindow's.
+        struct GLFrameDiag
+        {
+            unsigned int frames{0};
+            double renderMs{0.0};
+            double outPresentMs{0.0};
+            //  Time between paintGL() entries; includes the implicit swap after paintGL.
+            double loopMs{0.0};
+        };
+
+        GLFrameDiag s_glDiag;
+        TwkUtil::Timer s_glDiagLoopTimer;
+
+        //
+        //  While a widget popup (e.g. the right-click menu) is open, hand it
+        //  the mouse presses and key events that land on this window, as
+        //  QWidgetWindow does for widget windows. This window is a plain
+        //  QWindow, so Qt does not do it for us. Without it, the popup on macOS
+        //  never sees the outside click or the Escape key that should close it,
+        //  because Cocoa popups do not grab input. X11 popups grab the pointer
+        //  and keyboard, so on Linux the events reach the popup anyway.
+        //
+        bool forwardToActivePopup(QEvent* event)
+        {
+            QWidget* popup = QApplication::activePopupWidget();
+            if (popup == nullptr)
+            {
+                return false;
+            }
+
+            switch (event->type())
+            {
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonDblClick:
+            {
+                //  The popup closes itself (and its parent menus) on a press
+                //  outside its rect.
+                const auto* mouseEvent = dynamic_cast<const QMouseEvent*>(event);
+                if (mouseEvent == nullptr)
+                {
+                    return false;
+                }
+
+                const QPointF globalPosition = mouseEvent->globalPosition();
+                QMouseEvent popupEvent(QEvent::MouseButtonPress, popup->mapFromGlobal(globalPosition), globalPosition, mouseEvent->button(),
+                                       mouseEvent->buttons(), mouseEvent->modifiers(), mouseEvent->pointingDevice());
+                QCoreApplication::sendEvent(popup, &popupEvent);
+                break;
+            }
+            case QEvent::KeyPress:
+            case QEvent::KeyRelease:
+            {
+                QWidget* receiver = popup->focusWidget() != nullptr ? popup->focusWidget() : popup;
+                QCoreApplication::sendEvent(receiver, event);
+                break;
+            }
+            default:
+                return false;
+            }
+
+            event->accept();
+            return true;
+        }
+    } // namespace
+
     using namespace std;
     using namespace TwkApp;
     using namespace IPCore;
 
     GLWindow::GLWindow(QOpenGLContext* sharedContext, RvDocument* doc, bool stereo, bool vsync, bool doubleBuffer, int red, int green,
                        int blue, int alpha, bool noResize)
-        : QOpenGLWindow(QOpenGLWindow::NoPartialUpdate)
+        // The share context must be set before Qt creates the context; setting it later has no effect.
+        : QOpenGLWindow(sharedContext, QOpenGLWindow::NoPartialUpdate)
         , m_doc(doc)
         , m_red(red)
         , m_green(green)
         , m_blue(blue)
         , m_alpha(alpha)
-        , m_lastKey(0)
-        , m_lastKeyType(QEvent::None)
-        , m_userActive(true)
-        , m_firstPaintCompleted(false)
         , m_postFirstNonEmptyRender(noResize)
-        , m_stopProcessingEvents(false)
-        , m_sharedContext(sharedContext)
+        , m_devicePixelRatio(static_cast<float>(devicePixelRatio()))
     {
         setFormat(GLView::rvGLFormat(stereo, vsync, doubleBuffer, red, green, blue, alpha));
-
-        m_videoDevice = nullptr; // set later by the hosting GLView
 
         m_activityTimer.start();
 
         m_eventProcessingTimer.setSingleShot(true);
         connect(&m_eventProcessingTimer, SIGNAL(timeout()), this, SLOT(eventProcessingTimeout()));
+
+        //  Queued: screenChanged() is emitted before devicePixelRatio()
+        //  reports the new value.
+        connect(this, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); }, Qt::QueuedConnection);
+
+        connect(this, &QOpenGLWindow::frameSwapped, this, &GLWindow::onFrameSwapped);
     }
 
     GLWindow::~GLWindow() {}
 
     void GLWindow::stopProcessingEvents() { m_stopProcessingEvents = true; }
+
+    void GLWindow::onFrameSwapped()
+    {
+        IPCore::Session* session = (m_doc != nullptr) ? m_doc->session() : nullptr;
+
+        if (m_syncSamplePending)
+        {
+            m_syncSamplePending = false;
+
+            if (session != nullptr)
+            {
+                session->addSyncSample();
+            }
+        }
+
+        if (!m_profilingSwapPending)
+        {
+            return;
+        }
+
+        m_profilingSwapPending = false;
+
+        if (session != nullptr)
+        {
+            Session::ProfilingRecord& trecord = session->currentProfilingSample();
+            trecord.swapEnd = session->profilingElapsedTime();
+            session->endProfilingSample();
+        }
+    }
 
     void GLWindow::eventProcessingTimeout() { m_doc->session()->userGenericEvent("per-render-event-processing", ""); }
 
@@ -84,11 +203,6 @@ namespace Rv
             initializeGLExtensions();
             initializeOpenGLFunctions();
 
-            if (m_sharedContext)
-            {
-                context()->setShareContext(m_sharedContext);
-            }
-
             //
             //  NOTE: session initialization is deliberately NOT driven from
             //  here. Loading packages creates web panels, and adding a
@@ -101,6 +215,52 @@ namespace Rv
             //
 
             QSurfaceFormat f = context()->format();
+
+            //  One-shot -debug gpu baseline: requested vs negotiated format, driver and display server.
+            static bool baselineLogged = false;
+            if (ImageRenderer::debugGpu() && !baselineLogged)
+            {
+                baselineLogged = true;
+
+                QScreen* scr = screen();
+                if (!scr)
+                {
+                    scr = QGuiApplication::primaryScreen();
+                }
+
+                const GLubyte* glVendor = glGetString(GL_VENDOR);
+                const GLubyte* glRenderer = glGetString(GL_RENDERER);
+                const GLubyte* glVersion = glGetString(GL_VERSION);
+                const GLubyte* glslVersion = glGetString(GL_SHADING_LANGUAGE_VERSION);
+
+                cout << "INFO: GLWindow runtime baseline begin" << endl;
+                cout << "INFO: Qt platform name: " << QGuiApplication::platformName().toStdString() << endl;
+                cout << "INFO: Qt version: " << qVersion() << endl;
+                cout << "INFO: Constructor-requested color bits: rgba " << m_red << " " << m_green << " " << m_blue << " " << m_alpha
+                     << endl;
+                cout << "INFO: QOpenGLWindow::format() (post-negotiation): " << glDebugFormatSummary(format()) << endl;
+                cout << "INFO: Actual QOpenGLContext format: " << glDebugFormatSummary(f) << endl;
+                if (scr)
+                {
+                    cout << "INFO: Screen name: " << scr->name().toStdString() << ", depth: " << scr->depth() << endl;
+                }
+                else
+                {
+                    cout << "INFO: Screen name: <unknown>, depth: <unknown>" << endl;
+                }
+
+                cout << "INFO: GL vendor: " << (glVendor ? reinterpret_cast<const char*>(glVendor) : "<unknown>") << endl;
+                cout << "INFO: GL renderer: " << (glRenderer ? reinterpret_cast<const char*>(glRenderer) : "<unknown>") << endl;
+                cout << "INFO: GL version: " << (glVersion ? reinterpret_cast<const char*>(glVersion) : "<unknown>") << endl;
+                cout << "INFO: GLSL version: " << (glslVersion ? reinterpret_cast<const char*>(glslVersion) : "<unknown>") << endl;
+#ifdef PLATFORM_LINUX
+                cout << "INFO: Linux display env: XDG_SESSION_TYPE=" << glDebugEnvOrUnset("XDG_SESSION_TYPE")
+                     << ", WAYLAND_DISPLAY=" << glDebugEnvOrUnset("WAYLAND_DISPLAY") << ", DISPLAY=" << glDebugEnvOrUnset("DISPLAY")
+                     << ", XDG_CURRENT_DESKTOP=" << glDebugEnvOrUnset("XDG_CURRENT_DESKTOP")
+                     << ", DESKTOP_SESSION=" << glDebugEnvOrUnset("DESKTOP_SESSION") << endl;
+#endif
+                cout << "INFO: GLWindow runtime baseline end" << endl;
+            }
 
 #ifndef PLATFORM_DARWIN
             if (f.redBufferSize() != m_red && m_red != 0)
@@ -130,6 +290,42 @@ namespace Rv
             m_doc->viewSizeChanged(w, h);
     }
 
+    void GLWindow::syncDevicePixelRatio()
+    {
+        const auto currentRatio = static_cast<float>(devicePixelRatio());
+
+        //  Below any real difference between two displays, above the
+        //  last-bit jitter a fractionally scaled ratio can show.
+        constexpr float DevicePixelRatioTolerance = 1e-4f;
+
+        if (std::abs(currentRatio - m_devicePixelRatio) < DevicePixelRatioTolerance || m_syncingDevicePixelRatio)
+        {
+            return;
+        }
+
+        //  Everything below re-enters this function.
+        const ScopedFlag syncing(m_syncingDevicePixelRatio);
+
+        m_devicePixelRatio = currentRatio;
+
+        //  Qt only pushes a new surface size down on a change of *logical*
+        //  geometry, so a DPI change leaves the drawable at the old pixel size
+        //  and GL clips the frame to it. A one-pixel round trip forces the
+        //  push; RvDocument::showEvent() does the same on first show.
+        const QSize restore = size();
+        resize(restore.width() + 1, restore.height());
+        resize(restore);
+
+        //  Flushes the renderer's image FBOs and fires "view-size-changed".
+        //  Idempotent: resizeGL() does it too where the poke is synchronous.
+        if (m_doc)
+        {
+            m_doc->viewSizeChanged(width(), height());
+        }
+
+        requestUpdate();
+    }
+
     QImage GLWindow::readPixels(int x, int y, int w, int h)
     {
         const int pw = width() * devicePixelRatio();
@@ -154,7 +350,10 @@ namespace Rv
     {
         TWK_GLDEBUG;
 
+        constexpr double msPerSecond = 1000.0;
+
         IPCore::Session* session = m_doc->session();
+        const bool debug = IPCore::debugProfile && session != nullptr;
 
         if (!m_postFirstNonEmptyRender && session && session->postFirstNonEmptyRender())
         {
@@ -166,6 +365,21 @@ namespace Rv
                 m_doc->center();
                 TWK_GLDEBUG;
             }
+        }
+
+        if (debug)
+        {
+            Session::ProfilingRecord& trecord = session->beginProfilingSample();
+            trecord.renderStart = session->profilingElapsedTime();
+        }
+
+        if (IPCore::ImageRenderer::debugGpu())
+        {
+            if (s_glDiagLoopTimer.isRunning())
+            {
+                s_glDiag.loopMs += s_glDiagLoopTimer.elapsed() * msPerSecond;
+            }
+            s_glDiagLoopTimer.start();
         }
 
         if (m_doc && session && m_videoDevice)
@@ -192,7 +406,19 @@ namespace Rv
             m_videoDevice->setAbsolutePosition(x, y);
 
             TWK_GLDEBUG;
+            const bool diagTiming = IPCore::ImageRenderer::debugGpu();
+            Timer diagTimer;
+            if (diagTiming)
+            {
+                diagTimer.start();
+            }
+
             session->render();
+
+            if (diagTiming)
+            {
+                s_glDiag.renderMs += diagTimer.elapsed() * msPerSecond;
+            }
             TWK_GLDEBUG;
 
             m_firstPaintCompleted = true;
@@ -215,27 +441,132 @@ namespace Rv
             TWK_GLDEBUG;
         }
 
-        if (m_stopProcessingEvents)
+        if (m_stopProcessingEvents || session == nullptr)
+        {
             return;
+        }
+
+        if (debug)
+        {
+            Session::ProfilingRecord& trecord = session->currentProfilingSample();
+            trecord.renderEnd = session->profilingElapsedTime();
+            trecord.swapStart = trecord.renderEnd;
+        }
 
         // If a separate output device is presenting, sync it. The control
         // (window) surface presents itself: QOpenGLWindow swaps automatically
         // after paintGL returns.
+        const bool diagPresent = IPCore::ImageRenderer::debugGpu();
+        Timer diagPresentTimer;
+
         if (session->outputVideoDevice() != m_videoDevice)
         {
+            if (diagPresent)
+            {
+                diagPresentTimer.start();
+            }
+
             session->outputVideoDevice()->syncBuffers();
+
+            if (diagPresent)
+            {
+                s_glDiag.outPresentMs += diagPresentTimer.elapsed() * msPerSecond;
+            }
+
+            if (debug)
+            {
+                Session::ProfilingRecord& trecord = session->currentProfilingSample();
+                trecord.swapEnd = session->profilingElapsedTime();
+                session->endProfilingSample();
+            }
+        }
+        else if (debug)
+        {
+            m_profilingSwapPending = true;
         }
 
-        session->addSyncSample();
+        //  The sync sample is taken in onFrameSwapped().
+        m_syncSamplePending = true;
         session->postRender();
+
+        //  No mainPresent term: QOpenGLWindow swaps after paintGL returns.
+        if (IPCore::ImageRenderer::debugGpu())
+        {
+            if (++s_glDiag.frames >= 60)
+            {
+                const double frameCount = static_cast<double>(s_glDiag.frames);
+                const double loopMs = s_glDiag.loopMs / frameCount;
+                cout << "INFO: GLWindow frame avg over " << s_glDiag.frames << ": session->render()=" << (s_glDiag.renderMs / frameCount)
+                     << "ms  outputPresent=" << (s_glDiag.outPresentMs / frameCount)
+                     << "ms  total=" << ((s_glDiag.renderMs + s_glDiag.outPresentMs) / frameCount) << "ms  frameInterval=" << loopMs
+                     << "ms (" << (loopMs > 0.0 ? msPerSecond / loopMs : 0.0) << " fps)" << endl;
+                s_glDiag = {};
+            }
+        }
 
         m_eventProcessingTimer.start();
 
         TWK_GLDEBUG;
     }
 
+    bool GLWindow::eventFilter(QObject* /*object*/, QEvent* event)
+    {
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease || event->type() == QEvent::Shortcut
+            || event->type() == QEvent::ShortcutOverride)
+        {
+            //
+            //  Qt can deliver both ShortcutOverride and KeyPress for the same
+            //  key; filter the duplicate here. Remember the new key/type,
+            //  otherwise any number of ShortcutOverride/Press pairs get
+            //  filtered out and auto-repeat doesn't work.
+            //
+            if (const auto* kevent = dynamic_cast<const QKeyEvent*>(event))
+            {
+                if (m_lastKey == kevent->key()
+                    && (m_lastKeyType == QEvent::ShortcutOverride && (kevent->type() == QEvent::KeyPress)
+                        || (m_lastKeyType == kevent->type())))
+                {
+                    m_lastKey = kevent->key();
+                    m_lastKeyType = kevent->type();
+                    event->accept();
+                    return true;
+                }
+
+                m_lastKeyType = kevent->type();
+                m_lastKey = kevent->key();
+            }
+
+            Session* session = (m_doc != nullptr) ? m_doc->session() : nullptr;
+            if (session != nullptr && m_videoDevice != nullptr)
+            {
+                session->setEventVideoDevice(m_videoDevice);
+                m_videoDevice->translator().sendQTEvent(event);
+            }
+
+            event->accept();
+            return true;
+        }
+
+        return false;
+    }
+
     bool GLWindow::event(QEvent* event)
     {
+        //  Before the base class paints, else one frame presents at the wrong
+        //  scale. UpdateRequest comes from requestUpdate(), Paint from a
+        //  backing-scale change.
+        switch (event->type())
+        {
+        case QEvent::UpdateRequest:
+        case QEvent::Paint:
+        case QEvent::Expose:
+        case QEvent::Move:
+            syncDevicePixelRatio();
+            break;
+        default:
+            break;
+        }
+
         // The device (and its translator) is wired by the hosting GLView just
         // after construction; ignore any events that arrive before then.
         if (!m_videoDevice)
@@ -247,6 +578,11 @@ namespace Rv
         if (m_stopProcessingEvents)
         {
             event->accept();
+            return true;
+        }
+
+        if (forwardToActivePopup(event))
+        {
             return true;
         }
 
