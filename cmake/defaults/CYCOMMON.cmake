@@ -163,6 +163,21 @@ SET(RV_DEPS_GLEW_VERSION_LIB
     "2.3.1"
 )
 
+# vulkan https://github.com/KhronosGroup/Vulkan-Headers + https://github.com/KhronosGroup/Vulkan-Loader
+SET(RV_DEPS_VULKAN_VERSION
+    "1.4.350.0"
+)
+SET(RV_DEPS_VULKAN_HEADERS_DOWNLOAD_HASH
+    "74d68465ca2ef442397dc159edaa3b9c"
+)
+SET(RV_DEPS_VULKAN_LOADER_DOWNLOAD_HASH
+    "6ec91c673b48bbdffc923cce9d6a1a85"
+)
+# libvulkan.so SONAME major (libvulkan.so.1)
+SET(RV_DEPS_VULKAN_VERSION_LIB
+    "1"
+)
+
 # imgui https://github.com/pthom/imgui
 #
 # Note this also depends on the following repositories: https://github.com/pthom/implot.git https://github.com/dpaulat/imgui-backend-qt.git
@@ -194,6 +209,14 @@ SET(RV_DEPS_JPEGTURBO_DOWNLOAD_HASH
 )
 SET(RV_DEPS_JPEGTURBO_VERSION_LIB
     "62.3.0"
+)
+
+# nlohmann_json https://github.com/nlohmann/json
+SET(RV_DEPS_NLOHMANN_JSON_VERSION
+    "3.12.0"
+)
+SET(RV_DEPS_NLOHMANN_JSON_DOWNLOAD_HASH
+    "e155202b2a589137f6804724bd182f12"
 )
 
 # oiio https://github.com/AcademySoftwareFoundation/OpenImageIO

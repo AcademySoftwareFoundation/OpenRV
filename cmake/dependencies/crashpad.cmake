@@ -72,6 +72,16 @@ SET(_crashpad_handler
 LIST(APPEND _configure_options "-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
 LIST(APPEND _configure_options "-DCRASHPAD_BUILD_TESTS=OFF")
 
+# Pin the MSVC toolset to match the parent build. Without this, cmake auto-selects the newest installed toolset (e.g. 14.44) while the main build uses a pinned
+# version (e.g. 14.40). The mismatch causes LNK2019 for __std_find_end_1 and similar CRT symbols added only in newer toolsets. Only applies to Visual Studio
+# generators; the crashpad build dir must be clean.
+IF(CMAKE_GENERATOR MATCHES "Visual Studio"
+   AND CMAKE_GENERATOR_TOOLSET
+)
+  LIST(APPEND _configure_options "-T")
+  LIST(APPEND _configure_options "${CMAKE_GENERATOR_TOOLSET}")
+ENDIF()
+
 # Disable deprecation warnings on macOS — mini_chromium uses deprecated Security APIs
 IF(RV_TARGET_DARWIN)
   LIST(APPEND _configure_options "-DCMAKE_CXX_FLAGS=-Wno-error=deprecated-declarations -Wno-deprecated-declarations")
@@ -90,14 +100,15 @@ LIST(APPEND _configure_options "-DZLIB_LIBRARY=${_crashpad_zlib_library}")
 LIST(APPEND _configure_options "-DZLIB_INCLUDE_DIR=${_crashpad_zlib_include_dir}")
 
 # On Linux, crashpad defaults to libcurl for HTTP uploads. RV stores dumps locally only, so a patch replaces the libcurl transport with a stub (no
-# libcurl/libldap/OpenSSL).
+# libcurl/libldap/OpenSSL). A second patch raises Crashpad's Linux sigaltstack floor above glibc < 2.34's fixed 8 KiB SIGSTKSZ so AVX-512 signal frames plus
+# ClientToServerMessage's PATH_MAX union do not overflow into the guard page in Debug builds.
 SET(_crashpad_patch_command
     ${CMAKE_COMMAND} -E true
 )
 IF(RV_TARGET_LINUX)
   SET(_crashpad_patch_command
       sh -c
-      "${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_LIST_DIR}/patch/crashpad_http_transport_disabled.cc util/net/http_transport_disabled.cc && patch -p1 -N < ${CMAKE_CURRENT_LIST_DIR}/patch/crashpad_linux_disable_http_transport.patch"
+      "git checkout -- util/CMakeLists.txt client/crashpad_client_linux.cc && ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_LIST_DIR}/patch/crashpad_http_transport_disabled.cc util/net/http_transport_disabled.cc && patch -p1 -N < ${CMAKE_CURRENT_LIST_DIR}/patch/crashpad_linux_disable_http_transport.patch && patch -p1 -N < ${CMAKE_CURRENT_LIST_DIR}/patch/crashpad_linux_signal_stack_size.patch"
   )
 ENDIF()
 

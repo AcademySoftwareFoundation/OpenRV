@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 #include <IPBaseNodes/PaintIPNode.h>
-#include <IPCore/BrushTextureManager.h>
+#include <IPCore/BrushCatalogue.h>
 #include <IPCore/PaintCommand.h>
 #include <IPCore/SessionIPNode.h>
 #include <IPCore/Exception.h>
@@ -12,6 +12,7 @@
 #include <TwkGLF/GL.h>
 #include <TwkGLText/TwkGLText.h>
 #include <exception>
+#include <optional>
 #include <mutex>
 #include <stl_ext/string_algo.h>
 #include <cstdlib>
@@ -335,6 +336,17 @@ namespace IPCore
         const IntProperty* startFrameP = c->property<IntProperty>("startFrame");
         const IntProperty* durationP = c->property<IntProperty>("duration");
 
+        const FloatProperty* hardnessP = c->property<FloatProperty>("hardness");
+        const FloatProperty* spacingBiasP = c->property<FloatProperty>("spacingBias");
+        const FloatProperty* spacingJitterP = c->property<FloatProperty>("spacingJitter");
+        const FloatProperty* opacityJitterP = c->property<FloatProperty>("opacityJitter");
+        const FloatProperty* radiusJitterP = c->property<FloatProperty>("radiusJitter");
+        const FloatProperty* rotationJitterP = c->property<FloatProperty>("rotationJitter");
+        const IntProperty* rotateToStrokeP = c->property<IntProperty>("rotateToStroke");
+        const FloatProperty* angleP = c->property<FloatProperty>("angle");
+        const FloatProperty* squishP = c->property<FloatProperty>("squish");
+        const IntProperty* blendModeP = c->property<IntProperty>("blendMode");
+
         const float width = widthP && widthP->size() ? widthP->front() : 0.01f;
         const Vec4f color = colorP && colorP->size() ? colorP->front() : Vec4f(1.0, 1.0, 1.0, 1.0);
         const string brush = brushP && brushP->size() ? brushP->front() : string("circle");
@@ -349,6 +361,24 @@ namespace IPCore
         const int startFrame = (startFrameP != nullptr && startFrameP->size() != 0) ? startFrameP->front() : getStartFrame(*c);
         const int duration = (durationP != nullptr && durationP->size() != 0) ? durationP->front() : 1;
 
+        const std::optional<Paint::BrushEntry> brushEntry = Paint::bundledCatalogue().brushEntry(brush);
+        const Paint::BrushDefaults defaults = brushEntry.has_value() ? brushEntry->params : Paint::BrushDefaults{};
+
+        const float hardness = hardnessP != nullptr && hardnessP->size() > 0 ? hardnessP->front() : defaults.hardness;
+        const float spacingBias = spacingBiasP != nullptr && spacingBiasP->size() > 0 ? spacingBiasP->front() : defaults.spacingBias;
+        const float spacingJitter =
+            spacingJitterP != nullptr && spacingJitterP->size() > 0 ? spacingJitterP->front() : defaults.spacingJitter;
+        const float opacityJitter =
+            opacityJitterP != nullptr && opacityJitterP->size() > 0 ? opacityJitterP->front() : defaults.opacityJitter;
+        const float radiusJitter = radiusJitterP != nullptr && radiusJitterP->size() > 0 ? radiusJitterP->front() : defaults.radiusJitter;
+        const float rotationJitter =
+            rotationJitterP != nullptr && rotationJitterP->size() > 0 ? rotationJitterP->front() : defaults.rotationJitter;
+        const bool rotateToStroke =
+            rotateToStrokeP != nullptr && rotateToStrokeP->size() > 0 ? rotateToStrokeP->front() != 0 : defaults.rotateToStroke;
+        const float angle = angleP != nullptr && angleP->size() > 0 ? angleP->front() : defaults.angle;
+        const float squish = squishP != nullptr && squishP->size() > 0 ? squishP->front() : defaults.squish;
+        const unsigned int blendMode = blendModeP && blendModeP->size() ? blendModeP->front() : Paint::PolyLine::BlendNormal;
+
         p.width = width;
         p.color = color;
         p.brush = brush;
@@ -362,9 +392,9 @@ namespace IPCore
         p.eye = eye;
         p.startFrame = startFrame;
         p.duration = duration;
-
-        // Classify the brush type once — drives all downstream data paths.
-        const bool isStampBrush = Paint::BrushTextureManager::instance().get(brush).isStamp;
+        p.hardness = hardness;
+        p.tipTexture = brushEntry.has_value() ? brushEntry->tip : "";
+        p.stampBlendMode = (Paint::PolyLine::StampBlendMode)blendMode;
 
         // Per-point widths are present when widthP has one entry per point.
         // Allow widthP to lag pointsP by one: the Mu layer inserts the point and
@@ -378,41 +408,49 @@ namespace IPCore
             const auto* rawPts = static_cast<const Vec2f*>(pointsP->rawData());
             const size_t rawCount = pointsP->size();
 
-            if (isStampBrush)
+            if (brushEntry.has_value())
             {
-                // ── Stamp path: feed raw points through smoother → StampPlacer ─
-                if (!p.inputSmoother)
+                // ── Stamp path: feed raw points directly into StampPath ────────
+                const size_t widthsCount = hasPerPointWidths ? widthP->size() : 0;
+
+                if (p.rawPointsSmoothed == 1 && rawCount > 1)
                 {
-                    p.inputSmoother = std::make_unique<TwkPaint::SmoothInterpolate2D>();
-                    p.rawPointsSmoothed = 0;
-                    p.stampPlacer = nullptr;
                     p.stampInstances.clear();
                 }
 
-                const size_t widthsCount = hasPerPointWidths ? widthP->size() : 0;
-
                 for (size_t i = p.rawPointsSmoothed; i < rawCount; ++i)
                 {
-                    p.inputSmoother->add_point(rawPts[i]);
+                    // The placer is created lazily on the first point so that p.width
+                    // and p.color have their final values from the property read above.
+                    if (!p.stampPlacer)
+                    {
+                        TwkPaint::BrushParams params;
+                        params.radius = p.width;
+                        params.opacity = p.color[3];
+                        params.spacingBias = spacingBias;
+                        params.spacingJitter = spacingJitter;
+                        params.opacityJitter = opacityJitter;
+                        params.radiusJitter = radiusJitter;
+                        params.rotationJitter = rotationJitter;
+                        params.rotateToStroke = rotateToStroke;
+                        params.angle = angle;
+                        params.squish = squish;
+                        p.stampPlacer = std::make_unique<TwkPaint::StampPath>(params);
+                        p.stampInstances.clear();
+                    }
 
                     const size_t wi = (hasPerPointWidths && widthsCount > 0) ? std::min(i, widthsCount - 1) : static_cast<size_t>(-1);
                     const float w = (wi != static_cast<size_t>(-1)) ? static_cast<const float*>(widthP->rawData())[wi] : p.width;
 
-                    TwkMath::Vec2f out;
-                    while (p.inputSmoother->interpolate(out))
+                    const Vec2f& point = (*pointsP)[i];
+                    p.stampPlacer->add_point(point, w);
+                    TwkPaint::StampInstance s;
+                    while (p.stampPlacer->next(s))
+                        p.stampInstances.push_back(s);
+
+                    if (rawCount == 1)
                     {
-                        // Create placer lazily so p.width has its final value.
-                        if (!p.stampPlacer)
-                        {
-                            TwkPaint::BrushParams params;
-                            params.radius = p.width * 0.5f;
-                            params.opacity = p.color[3];
-                            p.stampPlacer = std::make_unique<TwkPaint::StampPath>(params);
-                        }
-                        p.stampPlacer->add_point(out, w * 0.5f);
-                        TwkPaint::StampInstance s;
-                        while (p.stampPlacer->next(s))
-                            p.stampInstances.push_back(s);
+                        p.stampInstances.push_back({point, w, p.color[3], angle, squish});
                     }
                 }
 
