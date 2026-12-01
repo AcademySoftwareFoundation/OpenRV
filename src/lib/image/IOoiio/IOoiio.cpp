@@ -6,14 +6,19 @@
 //******************************************************************************
 #include <OpenImageIO/imageio.h>
 #include <IOoiio/IOoiio.h>
+#include <TwkFB/Attribute.h>
 #include <TwkFB/Exception.h>
 #include <TwkFB/Operations.h>
 #include <TwkUtil/ByteSwap.h>
 #include <TwkUtil/File.h>
 #include <half.h>
+#include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <sstream>
 
 namespace TwkFB
@@ -56,12 +61,14 @@ namespace TwkFB
         addType("rla", "Wavefront RLA", rw, codecs);
         addType("iff", "IFF", rw, codecs);
         addType("bmp", "Windows Bitmap", rw, codecs);
-        addType("dds", "Direct Draw Surface", rw, codecs);
+        // OIIO has no DDS writer.
+        addType("dds", "Direct Draw Surface", r, codecs);
         addType("gif", "Graphics Interchange Format", r, codecs);
         addType("ico", "Palette", r, codecs);
-        addType("pbm", "Portable Network Graphics", rw, codecs);
-        addType("pgm", "Portable Network Graphics", rw, codecs);
-        addType("ppm", "Portable Network Grapics", rw, codecs);
+        // Read-only: OIIO ignores the extension and would write RGB (.ppm) data into .pbm/.pgm files.
+        addType("pbm", "Portable Bitmap", r, codecs);
+        addType("pgm", "Portable Graymap", r, codecs);
+        addType("ppm", "Portable Pixmap", rw, codecs);
 
         // These are handled by their respective plugins
         // io_<something> in RV. This code is here to
@@ -473,122 +480,197 @@ namespace TwkFB
         }
     }
 
+    namespace
+    {
+        // WriteRequest::quality is 0..1, OIIO's CompressionQuality attribute is 0..100.
+        constexpr float kWriteQualityToOiioPercent = 100.0f;
+
+        TypeDesc oiioPixelType(FrameBuffer::DataType dataType)
+        {
+            switch (dataType)
+            {
+            case FrameBuffer::UCHAR:
+                return TypeDesc::UINT8;
+            case FrameBuffer::USHORT:
+                return TypeDesc::UINT16;
+            case FrameBuffer::UINT:
+                return TypeDesc::UINT32;
+            case FrameBuffer::HALF:
+                return TypeDesc::HALF;
+            case FrameBuffer::FLOAT:
+                return TypeDesc::FLOAT;
+            case FrameBuffer::DOUBLE:
+                return TypeDesc::DOUBLE;
+            default:
+                return TypeDesc::UNKNOWN;
+            }
+        }
+
+        bool isUnpremultiplied(const FrameBuffer& frameBuffer)
+        {
+            const auto* alphaType = dynamic_cast<const TypedFBAttribute<string>*>(frameBuffer.findAttribute("AlphaType"));
+            // A prefix match also accepts IOtiff's historical "Unpremultipled" spelling.
+            return alphaType != nullptr && alphaType->value().rfind("Unpremult", 0) == 0;
+        }
+
+        //
+        //  Builds the OIIO spec for frameBuffer, adapted to what the chosen writer can store.
+        //
+
+        ImageSpec makeOutputSpec(const FrameBuffer& frameBuffer, TypeDesc pixelType, const ImageOutput& output, bool unpremultiplied,
+                                 const FrameBufferIO::WriteRequest& request)
+        {
+            ImageSpec spec(frameBuffer.width(), frameBuffer.height(), frameBuffer.numChannels(), pixelType);
+            spec.channelnames = frameBuffer.channelNames();
+
+            // ImageSpec guesses the alpha channel from the channel count; use the actual "A" channel instead.
+            const auto alphaName = std::find(spec.channelnames.begin(), spec.channelnames.end(), "A");
+            spec.alpha_channel =
+                alphaName == spec.channelnames.end() ? -1 : static_cast<int>(std::distance(spec.channelnames.begin(), alphaName));
+
+            //
+            //  Writers without alpha support (e.g. PNM) reject 2- and 4-channel images. When alpha is the last channel,
+            //  write only the colour channels: writeImage's pixel stride still spans the whole pixel, so OIIO skips
+            //  the alpha.
+            //
+
+            if (spec.alpha_channel >= 0 && spec.alpha_channel == spec.nchannels - 1 && output.supports("alpha") == 0)
+            {
+                spec.nchannels -= 1;
+                spec.channelnames.pop_back();
+                spec.alpha_channel = -1;
+            }
+
+            //
+            //  OIIO's PNM writer picks the file variant from the data type, so float data would be written as PFM inside
+            //  a .ppm or .pnm file. Write 16-bit integers instead unless the data already is 8- or 16-bit integer.
+            //  The writer also flips float data vertically for PFM (bottom-up rows) even when the file isn't PFM, so
+            //  turn that off.
+            //
+
+            if (std::string_view(output.format_name()) == "pnm" && pixelType != TypeDesc::UINT8 && pixelType != TypeDesc::UINT16)
+            {
+                spec.set_format(TypeDesc::UINT16);
+                spec.attribute("pnm:pfmflip", 0);
+            }
+
+            // OIIO assumes associated (premultiplied) alpha and un-premultiplies for formats that store it straight.
+            if (spec.alpha_channel >= 0 && unpremultiplied)
+            {
+                spec.attribute("oiio:UnassociatedAlpha", 1);
+            }
+
+            if (request.quality > 0.0f && request.quality <= 1.0f)
+            {
+                spec.attribute("CompressionQuality", static_cast<int>(request.quality * kWriteQualityToOiioPercent));
+            }
+
+            if (request.pixelAspect != 1.0f)
+            {
+                spec.attribute("PixelAspectRatio", request.pixelAspect);
+            }
+
+            return spec;
+        }
+    } // namespace
+
     void IOoiio::writeImage(const FrameBuffer& img, const std::string& filename, const WriteRequest& request) const
     {
-        TypeDesc format = TypeDesc::UNKNOWN;
-        switch (img.dataType())
-        {
-        case FrameBuffer::UCHAR:
-            format = TypeDesc::UINT8;
-            break;
-        case FrameBuffer::USHORT:
-            format = TypeDesc::UINT16;
-            break;
-        case FrameBuffer::UINT:
-            format = TypeDesc::UINT32;
-            break;
-        case FrameBuffer::HALF:
-            format = TypeDesc::HALF;
-            break;
-        case FrameBuffer::FLOAT:
-            format = TypeDesc::FLOAT;
-            break;
-        case FrameBuffer::DOUBLE:
-            format = TypeDesc::DOUBLE;
-            break;
-        default:
-            TWK_THROW_STREAM(IOException, "OIIO: unsupported pixel type for writing \"" << filename << "\"");
-        }
-
-        const FrameBuffer* outfb = &img;
-
         //
-        //  Convert to UCHAR packed if not already.
+        //  Each conversion below may replace the buffer to write; ownedBuffer keeps the latest copy alive and frees
+        //  the previous one.
         //
 
-        if (img.isPlanar())
+        std::unique_ptr<FrameBuffer> ownedBuffer;
+        const FrameBuffer* outputBuffer = &img;
+        auto replaceOutput = [&](FrameBuffer* convertedBuffer)
         {
-            const FrameBuffer* fb = outfb;
-            outfb = mergePlanes(outfb);
-            if (fb != &img)
-                delete fb;
+            if (convertedBuffer == nullptr)
+            {
+                throw IOException("OIIO: unable to convert the image for writing \"" + filename + "\"");
+            }
+            ownedBuffer.reset(convertedBuffer);
+            outputBuffer = convertedBuffer;
+        };
+
+        //
+        //  Packed 10-bit and packed YUV layouts have no OIIO equivalent, and OIIO writers expect RGB. Convert YUV and
+        //  YRYBY always, and non-Rec.709 primaries only when the caller does not ask to keep the colour space.
+        //
+
+        if (outputBuffer->dataType() >= FrameBuffer::PACKED_R10_G10_B10_X2)
+        {
+            replaceOutput(convertToLinearRGB709(outputBuffer));
+        }
+
+        if (outputBuffer->isYUV() || outputBuffer->isYRYBY() || (outputBuffer->hasPrimaries() && !request.keepColorSpace))
+        {
+            replaceOutput(convertToLinearRGB709(outputBuffer));
+        }
+
+        if (outputBuffer->isPlanar())
+        {
+            replaceOutput(mergePlanes(outputBuffer));
+        }
+
+        const TypeDesc pixelType = oiioPixelType(outputBuffer->dataType());
+
+        if (pixelType == TypeDesc::UNKNOWN)
+        {
+            throw IOException("OIIO: unsupported pixel type for writing \"" + filename + "\"");
         }
 
         //
-        //  Flop to get in the right orientation
+        //  Flop right-origin images. Bottom-origin images are handled with a negative scanline stride below.
         //
 
-        bool needflop = false;
+        const FrameBuffer::Orientation orientation = outputBuffer->orientation();
 
-        switch (outfb->orientation())
+        if (orientation == FrameBuffer::TOPRIGHT || orientation == FrameBuffer::BOTTOMRIGHT)
         {
-        case FrameBuffer::TOPRIGHT:
-        case FrameBuffer::BOTTOMRIGHT:
-            needflop = true;
-            break;
-        default:
-            break;
+            if (ownedBuffer == nullptr)
+            {
+                replaceOutput(outputBuffer->copy());
+            }
+            flop(ownedBuffer.get());
         }
 
-        if (needflop)
+        std::unique_ptr<ImageOutput> output = ImageOutput::create(filename);
+
+        if (!output)
         {
-            if (outfb == &img)
-                outfb = img.copy();
-            flop(const_cast<FrameBuffer*>(outfb));
+            throw IOException("OIIO: unable to create output for \"" + filename + "\". " + geterror());
         }
 
-        ImageSpec spec(outfb->width(), outfb->height(), outfb->numChannels(), format);
-        spec.channelnames = outfb->channelNames();
+        const ImageSpec spec = makeOutputSpec(*outputBuffer, pixelType, *output, isUnpremultiplied(img), request);
 
-        if (request.quality > 0.0f && request.quality <= 1.0f)
+        if (!output->open(filename, spec))
         {
-            spec.attribute("CompressionQuality", static_cast<int>(request.quality * 100.0f));
+            throw IOException("OIIO: unable to open \"" + filename + "\" for writing. " + output->geterror());
         }
 
-        if (request.pixelAspect != 1.0f)
+        //
+        //  OIIO writes rows top to bottom. Bottom-origin buffers store row 0 at the bottom, so start from the last row
+        //  and walk backwards with a negative stride. Explicit strides also handle scanline padding.
+        //
+
+        const bool bottomOrigin = (orientation != FrameBuffer::TOPLEFT && orientation != FrameBuffer::TOPRIGHT);
+        const auto pixelStride = static_cast<OIIO::stride_t>(outputBuffer->pixelSize());
+        const auto scanlineStride = static_cast<OIIO::stride_t>(outputBuffer->scanlinePaddedSize());
+        const void* firstRow = bottomOrigin ? static_cast<const void*>(outputBuffer->scanline<unsigned char>(outputBuffer->height() - 1))
+                                            : outputBuffer->pixels<void>();
+
+        if (!output->write_image(pixelType, firstRow, pixelStride, bottomOrigin ? -scanlineStride : scanlineStride, OIIO::AutoStride))
         {
-            spec.attribute("PixelAspectRatio", request.pixelAspect);
+            const std::string writeError = output->geterror();
+            output->close();
+            throw IOException("OIIO: failed to write \"" + filename + "\". " + writeError);
         }
 
-        std::unique_ptr<ImageOutput> out = ImageOutput::create(filename);
-        if (!out)
+        if (!output->close())
         {
-            if (outfb != &img)
-                delete outfb;
-            TWK_THROW_STREAM(IOException, "OIIO: unable to create output for \"" << filename << "\". " << geterror());
+            throw IOException("OIIO: failed to finish writing \"" + filename + "\". " + output->geterror());
         }
-
-        if (!out->open(filename, spec))
-        {
-            if (outfb != &img)
-                delete outfb;
-            TWK_THROW_STREAM(IOException, "OIIO: unable to open \"" << filename << "\" for writing. " << out->geterror());
-        }
-
-        // Pass explicit strides to handle any scanline padding in the FrameBuffer.
-        const OIIO::stride_t xstride = static_cast<OIIO::stride_t>(outfb->pixelSize());
-        const OIIO::stride_t ystride = static_cast<OIIO::stride_t>(outfb->scanlinePaddedSize());
-
-        // OIIO writes rows top-to-bottom. Bottom-origin FrameBuffers store
-        // row 0 at the bottom, so start from the last row and use a negative
-        // ystride to walk backwards through memory, producing a correctly-
-        // oriented output.
-        const bool flipped = (outfb->orientation() != FrameBuffer::TOPLEFT && outfb->orientation() != FrameBuffer::TOPRIGHT);
-        const void* data = flipped ? static_cast<const void*>(outfb->scanline<unsigned char>(outfb->height() - 1)) : outfb->pixels<void>();
-        const OIIO::stride_t effective_ystride = flipped ? -ystride : ystride;
-
-        if (!out->write_image(format, data, xstride, effective_ystride, OIIO::AutoStride))
-        {
-            out->close();
-            if (outfb != &img)
-                delete outfb;
-            TWK_THROW_STREAM(IOException, "OIIO: failed to write \"" << filename << "\". " << out->geterror());
-        }
-
-        out->close();
-
-        if (outfb != &img)
-            delete outfb;
     }
 
 } //  End namespace TwkFB
