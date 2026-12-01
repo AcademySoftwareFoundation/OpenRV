@@ -369,7 +369,7 @@ namespace IPCore
                 return result;
             }
 
-            void drawStampsToStrokeTexture(const CommandContext& context, Color color, const std::string& tipTexture, float hardness,
+            void drawStampsToStrokeTexture(const CommandContext& context, const Color& color, const std::string& tipTexture, float hardness,
                                            const std::vector<StampInstance>& stamps)
             {
                 const unsigned int textureId = BrushTextureManager::instance().getTexture(tipTexture);
@@ -428,6 +428,24 @@ namespace IPCore
                     original->unbindColorTexture();
                     glActiveTexture(GL_TEXTURE0);
                 }
+                context.strokeRender->unbindColorTexture();
+            }
+
+            void compositeDodgeBurnStroke(const CommandContext& context, const Vec3f& gain)
+            {
+                GLPipeline* pipeline = context.glState->useGLProgram(texturePaintDodgeBurnGLProgram());
+                context.currentRender->bind();
+
+                int strokeUnit = 0;
+                pipeline->setUniformInt("stroke", 1, &strokeUnit);
+                pipeline->setUniformFloat("gain", 3, &gain[0]);
+                glActiveTexture(GL_TEXTURE0);
+                context.strokeRender->bindColorTexture(0);
+
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                renderFrameQuad(*context.glState, *pipeline, *context.currentRender);
+
                 context.strokeRender->unbindColorTexture();
             }
 
@@ -567,11 +585,9 @@ namespace IPCore
                     break;
                 }
                 case StampBlendMode::Dodge:
-                {
-                    break;
-                }
                 case StampBlendMode::Burn:
                 {
+                    compositeDodgeBurnStroke(context, dodgeBurnGain(*this, stampBlendMode, color));
                     break;
                 }
                 }

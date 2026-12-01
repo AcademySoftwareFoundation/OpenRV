@@ -67,8 +67,7 @@ namespace TwkGLF
         // set GL uniforms
         //
         void setUniformFloat(const char* name, size_t no,
-                             GLfloat* data); // send GL the uniform values to
-                                             // the current active glProgram
+                             const GLfloat* data); // send GL the uniform values to the current active glProgram
         void setUniformInt(const char* name, size_t no, GLint* data);
         void setUniformMatrix(const char* name, TwkMath::Mat44f& data);
 
