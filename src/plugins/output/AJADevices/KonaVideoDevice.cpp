@@ -2029,10 +2029,10 @@ namespace AJADevices
 
         //
         //  The VPID must identify the signal as 2160-line single-link 12G
-        //  (two-sample interleave, RGB 4:4:4 carried as dual-link Level B
-        //  sub-images). A 12G receiver cannot tell RGB 4:4:4 at 24/25/30 fps
-        //  apart from YCbCr 4:2:2 at 48/50/60 fps from the line rate alone,
-        //  so a wrong VPID makes it decode the RGB picture as YCbCr.
+        //  (two-sample interleave, RGB 4:4:4). A 12G receiver cannot tell
+        //  RGB 4:4:4 at 24/25/30 fps apart from YCbCr 4:2:2 at 48/50/60 fps
+        //  from the line rate alone, so a wrong VPID makes it decode the RGB
+        //  picture as YCbCr.
         //
         const bool isRGB48Bit = dataFormat.value == NTV2_FBF_48BIT_RGB;
         ULWord vpid = 0;
@@ -2064,15 +2064,16 @@ namespace AJADevices
 
         //
         //  Each SDI output feeding the 12G muxer receives the two data streams
-        //  of a dual-link widget, so it must be in 3G Level B (dual stream)
-        //  mode, with RGB Level A conversion off. This matches what the AJA
-        //  driver programs for this routing and what the VPID above declares.
+        //  of a dual-link widget and must convert them to a 3G Level A
+        //  stream: 3G on, 3G Level B off, RGB Level A conversion on. In
+        //  Level B mode the 12G receiver decodes a corrupted picture. These
+        //  are the settings the AJA Control Panel programs for 12G RGB.
         //
         for (const NTV2Channel sdiChannel : {NTV2_CHANNEL1, NTV2_CHANNEL2, NTV2_CHANNEL3, NTV2_CHANNEL4})
         {
-            m_card->SetSDIOutRGBLevelAConversion(sdiChannel, false);
+            m_card->SetSDIOutRGBLevelAConversion(sdiChannel, true);
             m_card->SetSDIOut3GEnable(sdiChannel, true);
-            m_card->SetSDIOut3GbEnable(sdiChannel, true);
+            m_card->SetSDIOut3GbEnable(sdiChannel, false);
         }
 
         // FB 1 + FB 2 -> TSI Mux 1 + TSI Mux 2
