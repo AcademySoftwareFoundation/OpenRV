@@ -1257,21 +1257,13 @@ namespace AJADevices
 
                 AJA_CHECK(m_card->SetVideoFormat(f.value));
 
-                if (m_12G)
-                {
-                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL1, d.value));
-                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL2, d.value));
-                }
-                else
-                {
-                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL1, d.value));
-                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL2, d.value));
+                AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL1, d.value));
+                AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL2, d.value));
 
-                    if (m_quad || m_quadQuad)
-                    {
-                        AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL3, d.value));
-                        AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL4, d.value));
-                    }
+                if (m_quad || m_quadQuad || m_12G)
+                {
+                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL3, d.value));
+                    AJA_CHECK(m_card->SetFrameBufferFormat(NTV2_CHANNEL4, d.value));
                 }
 
                 if (m_12G)
