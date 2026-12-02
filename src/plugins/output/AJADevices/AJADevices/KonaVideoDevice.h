@@ -426,6 +426,7 @@ namespace AJADevices
         void routeQuadYUV(NTV2Standard standard, const KonaVideoFormat& f, const KonaDataFormat& d);
         void routeStereoYUV(NTV2Standard standard, const KonaVideoFormat& f, const KonaDataFormat& d);
         void routeMonoYUV(NTV2Standard standard, const KonaVideoFormat& f, const KonaDataFormat& d);
+        void mirrorSDIOut1OnSDIOut3(NTV2Standard standard);
         void routeMux(bool tsiEnabled);
         void routeCSC(bool tsiEnabled, bool outputIsRGB);
         void route4KDownConverter(bool tsiEnabled, bool outputIsRGB);
@@ -473,6 +474,7 @@ namespace AJADevices
         bool m_3GB{false};
         bool m_dualLink{false};
         bool m_12G{false};
+        bool m_hdOn12GPort{false};
         bool m_yuvInternalFormat{false};
         bool m_allowSegmentedTransfer{false};
         bool m_simpleRouting{false};
