@@ -151,9 +151,10 @@ namespace
 
             for (auto* command : beforeCommand.second)
             {
-                // Keep held annotations on the current frame only if there is
-                // no new annotation to add
-                if (levelIndex == 1 && paintEffects.hold != 0 && !isNewAnnotation)
+                // Keep held annotations on the current frame only if there is no new annotation to add
+                const bool isHeld = levelIndex == 1 && paintEffects.hold != 0 && !isNewAnnotation;
+
+                if (isHeld)
                 {
                     isHoldedCommandsInFirstLevel = true;
                     command->ghostOn = true;
@@ -187,7 +188,7 @@ namespace
                     currentFrameCommands->push_back(command);
                 }
 
-                if (paintEffects.ghost != 0 && paintEffects.ghostBefore >= ghostLevel)
+                if (!isHeld && paintEffects.ghost != 0 && paintEffects.ghostBefore >= ghostLevel)
                 {
                     command->ghostOn = true;
                     setFrameDependent(command, true);
