@@ -144,6 +144,8 @@ namespace IPCore
             unsigned int version;
             Color color;
 
+            bool frameDependent{false};
+
             virtual void execute(CommandContext& context) const = 0;
             virtual void hash(std::ostream& ostream) const = 0;
             [[nodiscard]] virtual size_t getType() const = 0;
@@ -175,13 +177,13 @@ namespace IPCore
                 TessellateMode // each triangle can have its own color
             };
 
-            // Blend mode for stamp brushes — resolved from the brush catalogue
-            // by BrushTextureManager and stored here so PaintCommand::execute()
+            // Blend mode for stamp brushes — set from the stroke's own "blendMode"
+            // property (see PaintIPNode::compilePenComponent) so PaintCommand::execute()
             // can set the correct glBlendFunc without inspecting the brush name.
             enum StampBlendMode
             {
                 BlendNormal,   ///< GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA
-                BlendMarker,   ///< marker wetness approximation (same GL blend as Normal)
+                BlendMarker,   ///< marker wetness approximation: GL_MAX into a cleared buffer so stamps don't accumulate opacity
                 BlendAdditive, ///< glow: GL_SRC_ALPHA, GL_ONE
                 BlendEraser    ///< reserved; stamp erasure not yet implemented
             };
@@ -262,10 +264,10 @@ namespace IPCore
             int debug;
             bool ownPoints;
 
-            // Resolved from the brush catalogue at stroke-creation time.
+            // Stamp brush properties, set from the brush catalogue unless the stroke overrides them
             StampBlendMode stampBlendMode{BlendNormal};
-            bool stampSoftShader{false};
-            unsigned int stampTexture{0}; ///< GL texture name; 0 = procedural
+            float hardness{1.0f};     ///< edge hardness 0-1
+            std::string tipTexture{}; ///< tip PNG filename resolved to a GL texture at render time
 
             mutable HashValue idhash;
 
