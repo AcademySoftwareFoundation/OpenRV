@@ -43,7 +43,9 @@ IF(RV_TARGET_WINDOWS)
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     CONFIGURE_COMMAND ${CMAKE_COMMAND} ${_glew_configure_options}
     BUILD_COMMAND ${CMAKE_COMMAND} --build ${_build_dir} --config ${CMAKE_BUILD_TYPE} --target glew_s -j${_cpu_count}
-    INSTALL_COMMAND ${_cmake_install_command}
+    # Install only the Development component (libglew32[d].lib + GL/*.h + cmake/pkg-config); GLEW's Runtime component unconditionally installs
+    # $<TARGET_PDB_FILE:glew> for the unbuilt shared target in Debug builds.
+    INSTALL_COMMAND ${CMAKE_COMMAND} --install ${_build_dir} --prefix ${_install_dir} --config ${CMAKE_BUILD_TYPE} --component Development
     BUILD_IN_SOURCE FALSE
     BUILD_ALWAYS FALSE
     BUILD_BYPRODUCTS ${_glew_lib}
