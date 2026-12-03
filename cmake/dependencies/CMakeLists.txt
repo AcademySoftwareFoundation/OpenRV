@@ -104,8 +104,8 @@ IF(RV_TARGET_DARWIN
    OR RV_TARGET_LINUX
 )
   INCLUDE(gc)
-  INCLUDE(glew)
 ENDIF()
+INCLUDE(glew)
 # Vulkan (headers + loader) is fetched on Linux and Windows for the 10-bit presentation backend. On Linux the loader is libvulkan.so; on Windows it is
 # vulkan-1.dll plus its import library.
 IF(RV_TARGET_LINUX
@@ -173,8 +173,8 @@ IF(RV_TARGET_DARWIN
    OR RV_TARGET_LINUX
 )
   MESSAGE(STATUS "Using GC:            ${RV_DEPS_GC_VERSION}")
-  MESSAGE(STATUS "Using GLEW:          ${RV_DEPS_GLEW_VERSION}")
 ENDIF()
+MESSAGE(STATUS "Using GLEW:          ${RV_DEPS_GLEW_VERSION}")
 IF(RV_TARGET_LINUX
    OR RV_TARGET_WINDOWS
 )

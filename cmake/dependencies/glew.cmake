@@ -15,6 +15,16 @@ IF(RV_TARGET_DARWIN)
   SET(_glew_lib_name
       ${CMAKE_SHARED_LIBRARY_PREFIX}GLEW.${RV_DEPS_GLEW_VERSION_LIB}${CMAKE_SHARED_LIBRARY_SUFFIX}
   )
+ELSEIF(RV_TARGET_WINDOWS)
+  IF(CMAKE_BUILD_TYPE MATCHES "^Debug$")
+    SET(_glew_lib_name
+        "libglew32d.lib"
+    )
+  ELSE()
+    SET(_glew_lib_name
+        "libglew32.lib"
+    )
+  ENDIF()
 ELSE()
   SET(_glew_lib_name
       ${CMAKE_SHARED_LIBRARY_PREFIX}GLEW${CMAKE_SHARED_LIBRARY_SUFFIX}.${RV_DEPS_GLEW_VERSION_LIB}

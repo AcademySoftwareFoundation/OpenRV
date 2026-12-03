@@ -51,7 +51,7 @@ ENDIF()
 IF(RV_TARGET_WINDOWS)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PRIVATE glew
+    PRIVATE GLEW::GLEW
   )
   TARGET_COMPILE_OPTIONS(
     ${_target}

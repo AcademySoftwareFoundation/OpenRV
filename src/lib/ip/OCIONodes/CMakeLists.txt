@@ -36,7 +36,7 @@ TARGET_LINK_LIBRARIES(
 IF(RV_TARGET_WINDOWS)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PUBLIC glew win_posix
+    PUBLIC GLEW::GLEW win_posix
   )
   TARGET_COMPILE_OPTIONS(
     ${_target}
