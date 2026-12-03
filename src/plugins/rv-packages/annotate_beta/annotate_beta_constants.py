@@ -26,16 +26,11 @@ BRUSH_TOOLS = frozenset({Tool.PEN, Tool.BRUSH, Tool.ERASER})
 DRAWING_TOOLS = SHAPE_TOOLS | BRUSH_TOOLS | {Tool.TEXT}
 
 
-class ColorModifier(StrEnum):
-    NORMAL = auto()
-    ADDITIVE = auto()
-    DARKEN = auto()
-
-
 class StampBlendMode(IntEnum):
     NORMAL = 0
     ERASER = 1
-    ADDITIVE = 2
+    DODGE = 2
+    BURN = 3
 
 
 PEN_BRUSH = "pen"

@@ -9,7 +9,6 @@ from collections.abc import Iterable
 
 from rv import commands
 
-import annotate_beta_constants as constants
 from annotate_beta_types import PaintComponent, PaintFrame
 
 BOX_PREFIXES = frozenset({"rect", "ellipse"})
@@ -315,7 +314,7 @@ def set_text(component: PaintComponent, text: str):
 # ----------------------------------------------------------------------
 
 
-def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values, erase_mode, style):
+def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values, style):
     """Create a new pen/custom brush/eraser stroke component and return it."""
     _ensure_visible(paint_frame.paint_node)
     component = _new_component(paint_frame, "pen")
@@ -323,17 +322,7 @@ def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values,
     stroke_uuid = str(uuid.uuid4())
 
     color = style.color
-    alpha = style.opacity / 100.0
-    blend_mode = style.color_modifier
-
-    if blend_mode == constants.ColorModifier.ADDITIVE:
-        scale = 1.0 + alpha
-        rgba = [color.redF() * scale, color.greenF() * scale, color.blueF() * scale, alpha * alpha]
-    elif blend_mode == constants.ColorModifier.DARKEN:
-        scale = (1.0 - alpha) * 0.75 + 0.25
-        rgba = [color.redF() * scale, color.greenF() * scale, color.blueF() * scale, alpha * alpha]
-    else:
-        rgba = [color.redF(), color.greenF(), color.blueF(), alpha]
+    rgba = [color.redF(), color.greenF(), color.blueF(), style.opacity / 100.0]
 
     properties = [
         (".color", commands.FloatType, 4),
@@ -341,7 +330,6 @@ def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values,
         (".brush", commands.StringType, 1),
         (".uuid", commands.StringType, 1),
         (".points", commands.FloatType, 2),
-        (".mode", commands.IntType, 1),
         (".startFrame", commands.IntType, 1),
         (".duration", commands.IntType, 1),
         (".blendMode", commands.IntType, 1),
@@ -349,18 +337,6 @@ def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values,
     properties += [(f".{setting}", commands.FloatType, 1) for setting in brush_values]
     for suffix, property_type, width in properties:
         _ensure_property(f"{node_name}{suffix}", property_type, width)
-
-    if blend_mode in (constants.ColorModifier.ADDITIVE, constants.ColorModifier.DARKEN):
-        stroke_mode = 2
-    else:
-        stroke_mode = 0
-
-    if erase_mode:
-        stamp_blend_mode = constants.StampBlendMode.ERASER
-    elif blend_mode == constants.ColorModifier.ADDITIVE:
-        stamp_blend_mode = constants.StampBlendMode.ADDITIVE
-    else:
-        stamp_blend_mode = constants.StampBlendMode.NORMAL
 
     # Write every other property before .points: writing .points fires
     # graph-state-change, and listeners may read the whole stroke at that point.
@@ -374,8 +350,7 @@ def new_stroke(paint_frame, first_point, first_point_width, brush, brush_values,
     commands.setFloatProperty(f"{node_name}.color", rgba, True)
     commands.insertFloatProperty(f"{node_name}.width", [first_point_width])  # insert, see above
     commands.setStringProperty(f"{node_name}.brush", [brush], True)
-    commands.setIntProperty(f"{node_name}.mode", [stroke_mode], True)
-    commands.setIntProperty(f"{node_name}.blendMode", [stamp_blend_mode], True)
+    commands.setIntProperty(f"{node_name}.blendMode", [style.blend_mode], True)
     commands.setIntProperty(f"{node_name}.startFrame", [paint_frame.frame], True)
     commands.setIntProperty(f"{node_name}.duration", [1], True)
     commands.setStringProperty(f"{node_name}.uuid", [stroke_uuid], True)

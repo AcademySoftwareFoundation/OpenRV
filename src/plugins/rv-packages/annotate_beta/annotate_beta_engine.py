@@ -4,7 +4,7 @@
 import math
 from collections.abc import Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import NamedTuple
 
@@ -66,7 +66,7 @@ class ToolState:
     color: object  # QtGui.QColor
     size: int = constants.DEFAULT_SIZE
     opacity: int = constants.DEFAULT_OPACITY
-    color_modifier: constants.ColorModifier = constants.ColorModifier.NORMAL
+    blend_mode: constants.StampBlendMode = constants.StampBlendMode.NORMAL
     filled: bool = False
 
 
@@ -480,10 +480,11 @@ class AnnotateDrawEngine:
         # zoom's _screen_scale(), not the stale value from the previous stroke.
         self._pen_stroke_width = self._stroke_width(source_name)
         tool = self._settings.tool
-        erase = self._stylus_erasing or tool == constants.Tool.ERASER
-        if erase:
+        style = self._settings.tool_state
+        if self._stylus_erasing or tool == constants.Tool.ERASER:
             brush = constants.PEN_BRUSH
             brush_values = constants.ERASER_BRUSH_VALUES[self._settings.eraser_brush]
+            style = replace(style, blend_mode=constants.StampBlendMode.ERASER)
         elif tool == constants.Tool.BRUSH:
             brush = self._settings.brush_name
             brush_values = self._settings.brush_values
@@ -496,8 +497,7 @@ class AnnotateDrawEngine:
             self._pressure_width(event),
             brush,
             brush_values,
-            erase,
-            self._settings.tool_state,
+            style,
         )
         self._auto_mark_frame()
         self._pen_last_point = image_point
