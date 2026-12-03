@@ -67,7 +67,7 @@ IF(RV_TARGET_LINUX)
 ELSEIF(RV_TARGET_WINDOWS)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PRIVATE Qt::Gui Qt::Widgets glew gc QTBundle
+    PRIVATE Qt::Gui Qt::Widgets glew BDWGC::Gc QTBundle
   )
 ELSEIF(RV_TARGET_DARWIN)
   TARGET_LINK_LIBRARIES(

@@ -62,19 +62,19 @@ TARGET_LINK_LIBRARIES(
           CDL
 )
 
+TARGET_LINK_LIBRARIES(
+  ${_target}
+  PRIVATE BDWGC::Gc
+)
+
 IF(RV_TARGET_WINDOWS)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PRIVATE glew nedmalloc win_posix gc
+    PRIVATE glew nedmalloc win_posix
   )
   TARGET_COMPILE_OPTIONS(
     ${_target}
     PRIVATE "-wd4355"
-  )
-ELSE()
-  TARGET_LINK_LIBRARIES(
-    ${_target}
-    PRIVATE BDWGC::Gc
   )
 ENDIF()
 

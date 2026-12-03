@@ -377,16 +377,9 @@ TARGET_LINK_LIBRARIES(
   PRIVATE Mu MuLang Qt5::UiTools TwkQtCoreUtil TwkUtil
 )
 
-IF(RV_TARGET_WINDOWS)
-  TARGET_LINK_LIBRARIES(
-    ${_target}
-    PUBLIC gc
-  )
-ELSE()
-  TARGET_LINK_LIBRARIES(
-    ${_target}
-    PUBLIC BDWGC::Gc
-  )
-ENDIF()
+TARGET_LINK_LIBRARIES(
+  ${_target}
+  PUBLIC BDWGC::Gc
+)
 
 RV_STAGE(TYPE "LIBRARY" TARGET ${_target})

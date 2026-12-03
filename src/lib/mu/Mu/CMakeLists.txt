@@ -121,7 +121,7 @@ ELSEIF(RV_TARGET_DARWIN)
 ELSEIF(RV_TARGET_WINDOWS)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PUBLIC win_pthreads win_posix gc
+    PUBLIC win_pthreads win_posix BDWGC::Gc
   )
 ENDIF()
 

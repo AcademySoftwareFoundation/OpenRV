@@ -100,10 +100,10 @@ INCLUDE(dav1d)
 IF(RV_TARGET_WINDOWS)
   INCLUDE(atomic_ops)
 ENDIF()
+INCLUDE(gc)
 IF(RV_TARGET_DARWIN
    OR RV_TARGET_LINUX
 )
-  INCLUDE(gc)
   INCLUDE(glew)
 ENDIF()
 # Vulkan (headers + loader) is fetched on Linux and Windows for the 10-bit presentation backend. On Linux the loader is libvulkan.so; on Windows it is
@@ -169,10 +169,10 @@ MESSAGE(STATUS "Using FFMPEG:        ${RV_DEPS_FFMPEG_VERSION}")
 IF(RV_TARGET_WINDOWS)
   MESSAGE(STATUS "Using atomic_ops:    ${RV_DEPS_ATOMIC_OPS_VERSION}")
 ENDIF()
+MESSAGE(STATUS "Using GC:            ${RV_DEPS_GC_VERSION}")
 IF(RV_TARGET_DARWIN
    OR RV_TARGET_LINUX
 )
-  MESSAGE(STATUS "Using GC:            ${RV_DEPS_GC_VERSION}")
   MESSAGE(STATUS "Using GLEW:          ${RV_DEPS_GLEW_VERSION}")
 ENDIF()
 IF(RV_TARGET_LINUX
