@@ -18,7 +18,6 @@
 #include <TwkAudio/Mix.h>
 #include <limits>
 #include <sstream>
-#include <string>
 
 #define AUDIO_READPOSITIONOFFSET_THRESHOLD 0.01 // In secs; this is the max amount of slip we will allow
 
@@ -29,22 +28,6 @@ namespace TwkMovie
     using namespace std;
     using namespace TwkMath;
     using namespace TwkAudio;
-
-    namespace
-    {
-        // Tells alpha-aware writers (e.g. IOoiio) how the alpha is stored after an output premult or unpremult.
-        void setOutputAlphaType(FrameBuffer& frameBuffer, bool premultiplied, bool unpremultiplied)
-        {
-            if (premultiplied)
-            {
-                frameBuffer.attribute<string>("AlphaType") = "Premultiplied";
-            }
-            else if (unpremultiplied)
-            {
-                frameBuffer.attribute<string>("AlphaType") = "Unpremultiplied";
-            }
-        }
-    } // namespace
 
     ReformattingMovie::ReformattingMovie(Movie* mov)
         : Movie()
@@ -937,9 +920,6 @@ namespace TwkMovie
                 }
 
                 attrHolder.copyAttributesTo(outfb);
-
-                // Set here, not after premult/unpremult, because the conversions in between drop attributes.
-                setOutputAlphaType(*outfb, m_outpremult, m_outunpremult);
 
                 copy(outfb, &fb);
 #if 0 //  ALAN_UNCROP
