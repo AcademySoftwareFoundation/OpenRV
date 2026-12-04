@@ -141,10 +141,8 @@ namespace TwkGLF
         void unbindBuffer() const;
 
         //
-        // by default all primitives will be rendered
-        // develper todo NOTE this is assuming the shader is setup in this way:
-        // glBindAttribLocation(program, 0, "v_vertex"); 0 for vertex, 1 for
-        // texture, 3 for color, 4 for normal
+        // Attributes are located by name.
+        // Only "in_Position" is pinned to location 0 in BasicGLProgram::compile().
         //
         void render() const;
 
