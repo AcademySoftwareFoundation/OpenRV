@@ -61,7 +61,7 @@ ELSEIF(RV_TARGET_WINDOWS)
             MuImage
             MuEncoding
             ${RV_QT_MU_TARGET}
-            gc
+            BDWGC::Gc
   )
 ENDIF()
 
