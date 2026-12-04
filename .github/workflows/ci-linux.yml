@@ -29,6 +29,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     container:
       image: ${{ matrix.image }}
+      # amd64/rockylinux:9 stopped setting PATH in its image config, so steps that add to GITHUB_PATH lost /usr/bin.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       volumes:
         - /usr/local/lib/android:/github/home/android
         - /usr/share/dotnet:/github/home/dotnet
@@ -100,6 +103,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     container:
       image: ${{ matrix.image }}
+      # amd64/rockylinux:9 stopped setting PATH in its image config, so steps that add to GITHUB_PATH lost /usr/bin.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       volumes:
         - /usr/local/lib/android:/github/home/android
         - /usr/share/dotnet:/github/home/dotnet
@@ -171,6 +177,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     container:
       image: ${{ matrix.image }}
+      # amd64/rockylinux:9 stopped setting PATH in its image config, so steps that add to GITHUB_PATH lost /usr/bin.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       volumes:
         - /usr/local/lib/android:/github/home/android
         - /usr/share/dotnet:/github/home/dotnet
@@ -262,6 +271,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     container:
       image: ${{ matrix.image }}
+      # amd64/rockylinux:9 stopped setting PATH in its image config, so steps that add to GITHUB_PATH lost /usr/bin.
+      env:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       volumes:
         - /usr/local/lib/android:/github/home/android
         - /usr/share/dotnet:/github/home/dotnet
@@ -292,6 +304,7 @@ jobs:
             python-version: "3.13.9"
             vfx-platform: "CY2026"
             qt-arch: "linux_gcc_64"
+            gcc-toolset: "14"
             extra_repo: "powertools"
           - os: "ubuntu-latest"
             rocky-version: "9"
@@ -303,6 +316,7 @@ jobs:
             python-version: "3.13.9"
             vfx-platform: "CY2026"
             qt-arch: "linux_gcc_64"
+            gcc-toolset: "14"
             extra_repo: "crb"
           - os: "ubuntu-latest"
             rocky-version: "8"
@@ -314,6 +328,7 @@ jobs:
             python-version: "3.13.9"
             vfx-platform: "CY2026"
             qt-arch: "linux_gcc_64"
+            gcc-toolset: "14"
             extra_repo: "powertools"
           - os: "ubuntu-latest"
             rocky-version: "9"
@@ -325,6 +340,7 @@ jobs:
             python-version: "3.13.9"
             vfx-platform: "CY2026"
             qt-arch: "linux_gcc_64"
+            gcc-toolset: "14"
             extra_repo: "crb"
     steps:
       - name: Install git
@@ -344,3 +360,4 @@ jobs:
           vfx-platform: ${{ matrix.vfx-platform }}
           extra_repo: ${{ matrix.extra_repo }}
           qt-arch: ${{ matrix.qt-arch }}
+          gcc-toolset: ${{ matrix.gcc-toolset }}
