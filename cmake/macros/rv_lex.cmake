@@ -5,13 +5,28 @@
 #
 
 INCLUDE(rv_sed)
-FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+IF(APPLE)
+  # Prefer the Apple flex from the Xcode command line tools: the FlexLexer.h headers bundled with RV do not support flex 2.7, which Homebrew installs.
+  FIND_PROGRAM(
+    _lex flex
+    PATHS /usr/bin
+    NO_DEFAULT_PATH NO_CACHE
+  )
+  IF(NOT _lex)
+    FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+  ENDIF()
+ELSE()
+  FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+ENDIF()
 
 EXECUTE_PROCESS(
   COMMAND bash "-c" "${_lex} --version | cut -d '.' -f 2"
   OUTPUT_VARIABLE _flex_minor_version
   OUTPUT_STRIP_TRAILING_WHITESPACE
 )
+IF(_flex_minor_version GREATER 6)
+  MESSAGE(FATAL_ERROR "${_lex} reports flex 2.${_flex_minor_version}, but RV's FlexLexer.h headers only support flex 2.5 and 2.6. Install flex 2.6.")
+ENDIF()
 
 EXECUTE_PROCESS(
   COMMAND bash "-c" "${_lex} --version | grep Apple | wc -l | ${_sed} 's/ //g'"
