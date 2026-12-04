@@ -63,7 +63,7 @@ namespace NDI
         }
 
 #ifdef PLATFORM_WINDOWS
-        glewInit(NULL);
+        glewInit();
 #endif
     }
 

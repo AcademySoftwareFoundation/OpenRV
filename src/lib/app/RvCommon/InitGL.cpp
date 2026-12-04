@@ -14,7 +14,7 @@ namespace Rv
     void initializeGLExtensions()
     {
 #ifdef TWK_USE_GLEW
-        GLenum err = glewInit(NULL);
+        GLenum err = glewInit();
 
         if (GLEW_OK != err)
         {

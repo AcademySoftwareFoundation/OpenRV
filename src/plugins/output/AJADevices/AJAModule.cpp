@@ -74,7 +74,7 @@ namespace AJADevices
         }
 
 #ifdef PLATFORM_WINDOWS
-        GLenum error = glewInit(nullptr);
+        GLenum error = glewInit();
         if (error != GLEW_OK)
         {
             std::string message = "AJA: GLEW initialization failed: ";

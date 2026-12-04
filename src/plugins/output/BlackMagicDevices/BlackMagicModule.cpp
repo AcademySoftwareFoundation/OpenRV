@@ -369,7 +369,7 @@ namespace BlackMagicDevices
         }
 
 #ifdef PLATFORM_WINDOWS
-        glewInit(nullptr);
+        glewInit();
 #endif
     }
 
