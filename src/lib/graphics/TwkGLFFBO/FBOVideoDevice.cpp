@@ -245,7 +245,7 @@ namespace TwkGLF
 
         wglMakeCurrent(m_imp->deviceContext, m_imp->glContext);
         assert(wglGetCurrentContext() != NULL);
-        glewInit(NULL);
+        glewInit();
 #endif
 
         for (int i = 0; i < numFBOs; ++i)

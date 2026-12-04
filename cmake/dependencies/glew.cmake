@@ -7,6 +7,14 @@
 RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_GLEW" "${RV_DEPS_GLEW_VERSION}" "make" "")
 
 # --- Try to find installed package ---
+# On Windows, cxx_msvc_defaults.cmake defines -DGLEW_STATIC and MSYS2 on CI ships an incompatible mingw-w64-x86_64-glew package on PATH, so always build static
+# GLEW from source unless explicitly overridden.
+IF(RV_TARGET_WINDOWS)
+  SET(RV_DEPS_GLEW_FORCE_BUILD
+      ON
+      CACHE BOOL "Build static GLEW from source on Windows to match -DGLEW_STATIC and avoid MSYS2 MinGW GLEW"
+  )
+ENDIF()
 # GLEW's CMake config does not ship a version file, so omit VERSION to avoid find_package failure.
 RV_FIND_DEPENDENCY(TARGET ${_target} PACKAGE GLEW DEPS_LIST_TARGETS GLEW::GLEW)
 
@@ -15,6 +23,16 @@ IF(RV_TARGET_DARWIN)
   SET(_glew_lib_name
       ${CMAKE_SHARED_LIBRARY_PREFIX}GLEW.${RV_DEPS_GLEW_VERSION_LIB}${CMAKE_SHARED_LIBRARY_SUFFIX}
   )
+ELSEIF(RV_TARGET_WINDOWS)
+  IF(CMAKE_BUILD_TYPE MATCHES "^Debug$")
+    SET(_glew_lib_name
+        "libglew32d.lib"
+    )
+  ELSE()
+    SET(_glew_lib_name
+        "libglew32.lib"
+    )
+  ENDIF()
 ELSE()
   SET(_glew_lib_name
       ${CMAKE_SHARED_LIBRARY_PREFIX}GLEW${CMAKE_SHARED_LIBRARY_SUFFIX}.${RV_DEPS_GLEW_VERSION_LIB}

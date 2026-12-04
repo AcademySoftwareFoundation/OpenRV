@@ -285,13 +285,7 @@ namespace Rv
 
             m_glContext->makeCurrent(m_offscreenSurface.get());
             glewExperimental = GL_TRUE;
-#ifdef PLATFORM_WINDOWS
-            // The bundled Windows GLEW's glewInit takes a loader; nullptr
-            // selects the default, as at the other Windows call sites.
-            GLenum err = glewInit(nullptr);
-#else
             GLenum err = glewInit();
-#endif
             if (err != GLEW_OK)
             {
                 cerr << "ERROR: QTVulkanVideoDevice: glewInit failed: " << glewGetErrorString(err) << endl;

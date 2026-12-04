@@ -1055,7 +1055,7 @@ int utf8Main(int argc, char* argv[])
     IPCore::AudioRenderer::setNoAudio(true);
 
 #ifdef PLATFORM_WINDOWS
-    glewInit(NULL);
+    glewInit();
 #endif
 
     //

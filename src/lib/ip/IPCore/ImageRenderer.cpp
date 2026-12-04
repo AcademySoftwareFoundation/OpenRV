@@ -787,22 +787,7 @@ namespace IPCore
             return;
 
 #ifdef TWK_USE_GLEW
-        //
-        //  Follow the insane path leading up to this function!
-        //  Glew will *only* use wgl so I had to add an argument to its
-        //  init function to take a "procedure to look up gl
-        //  symbols". This is normally wglProcAddress() or something, but
-        //  when we're using Mesa we need to give it
-        //  OSMesaGetProcAddress() instead. BUT WAIT! you can't do that!
-        //  because Mesa HAS to live in a DLL if you want to swap it in
-        //  for GL. So you have to make another function which calls the
-        //  ProcAddressFunc. But wait! you can't include osmesa.h here! So
-        //  all we do is have a variable that's set from somewhere else
-        //  that has to have the right function. If it 0, glew will use
-        //  its normal path. Another round of DLL nightmare.
-        //
-
-        GLenum err = glewInit(m_procFunc);
+        GLenum err = glewInit();
 
         if (GLEW_OK != err)
         {
