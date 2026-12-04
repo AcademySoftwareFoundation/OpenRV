@@ -258,6 +258,20 @@ LIST(APPEND _configure_options "-DZLIB_ROOT=${RV_DEPS_ZLIB_ROOT_DIR}")
 
 LIST(APPEND _configure_options "-Dopenjph_ROOT=${RV_DEPS_OPENJPH_ROOT_DIR}")
 
+# libjxl (JPEG XL). Explicitly disabled when off so OIIO can't pick up a system libjxl.
+IF(RV_ENABLE_JXL)
+  LIST(APPEND _configure_options "-DUSE_JXL=ON")
+  LIST(APPEND _configure_options "-DJXL_ROOT=${RV_DEPS_JXL_ROOT_DIR}")
+  SET(_depends_jxl
+      jxl::jxl jxl::jxl_threads
+  )
+ELSE()
+  LIST(APPEND _configure_options "-DUSE_JXL=OFF")
+  SET(_depends_jxl
+      ""
+  )
+ENDIF()
+
 # OIIO tools are not needed.
 LIST(APPEND _configure_options "-DOIIO_BUILD_TOOLS=OFF" "-DOIIO_BUILD_TESTS=OFF")
 
@@ -296,6 +310,7 @@ IF(NOT RV_TARGET_WINDOWS)
             OpenEXR::OpenEXR
             OpenJpeg::OpenJpeg
             OpenJph::OpenJph
+            ${_depends_jxl}
             libjpeg-turbo::turbojpeg
             PNG::PNG
             Boost::headers
@@ -352,6 +367,7 @@ ELSE()
             OpenEXR::OpenEXR
             OpenJpeg::OpenJpeg
             OpenJph::OpenJph
+            ${_depends_jxl}
             libjpeg-turbo::turbojpeg
             PNG::PNG
             Boost::headers
