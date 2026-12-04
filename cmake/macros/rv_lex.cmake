@@ -12,6 +12,16 @@ IF(RV_TARGET_WINDOWS)
   IF(NOT _lex)
     FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
   ENDIF()
+ELSEIF(APPLE)
+  # Prefer the Apple flex from the Xcode command line tools: the FlexLexer.h headers bundled with RV do not support flex 2.7, which Homebrew installs.
+  FIND_PROGRAM(
+    _lex flex
+    PATHS /usr/bin
+    NO_DEFAULT_PATH NO_CACHE
+  )
+  IF(NOT _lex)
+    FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+  ENDIF()
 ELSE()
   FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
 ENDIF()
@@ -27,6 +37,9 @@ STRING(REGEX MATCH "[0-9]+\\.([0-9]+)" _flex_version_match "${_flex_version_outp
 SET(_flex_minor_version
     "${CMAKE_MATCH_1}"
 )
+IF(_flex_minor_version GREATER 6)
+  MESSAGE(FATAL_ERROR "${_lex} reports '${_flex_version_output}', but RV's FlexLexer.h headers only support flex 2.5 and 2.6. Install flex 2.6.")
+ENDIF()
 
 # Detect Apple flex (only relevant on macOS)
 IF(APPLE)
@@ -48,11 +61,11 @@ ENDIF()
 
 SET(RV_FLEX_MINOR_VERSION
     ${_flex_minor_version}
-    CACHE STRING "The Flex/Lex tool minor version used for building RV."
+    CACHE STRING "The Flex/Lex tool minor version used for building RV." FORCE
 )
 SET(RV_FLEX_APPLE
     ${_flex_apple}
-    CACHE BOOL "Wether or not we're building with an Apple-compiled version of Flex/Lex tool."
+    CACHE BOOL "Wether or not we're building with an Apple-compiled version of Flex/Lex tool." FORCE
 )
 
 #
@@ -107,6 +120,8 @@ FUNCTION(lex_it)
       ${CMAKE_CURRENT_BINARY_DIR}/${input_file_name}.timestamp
   )
   FILE(TIMESTAMP ${arg_INPUT_FILE} _input_file_timestamp)
+  # Include the flex version so a different flex regenerates the lexer
+  STRING(APPEND _input_file_timestamp " ${_flex_version_output}")
   IF(EXISTS ${arg_OUTPUT_DIR}/${arg_OUTPUT_FILE}
      AND EXISTS ${input_timestamp_file}
   )
