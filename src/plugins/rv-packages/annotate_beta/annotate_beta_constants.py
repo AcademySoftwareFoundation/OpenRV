@@ -26,15 +26,11 @@ BRUSH_TOOLS = frozenset({Tool.PEN, Tool.BRUSH, Tool.ERASER})
 DRAWING_TOOLS = SHAPE_TOOLS | BRUSH_TOOLS | {Tool.TEXT}
 
 
-class ColorModifier(StrEnum):
-    NORMAL = auto()
-    ADDITIVE = auto()
-    DARKEN = auto()
-
-
-class EraserBrush(StrEnum):
-    CIRCLE = auto()
-    GAUSS = auto()
+class StampBlendMode(IntEnum):
+    NORMAL = 0
+    ERASER = 1
+    DODGE = 2
+    BURN = 3
 
 
 PEN_BRUSH = "pen"
@@ -59,6 +55,16 @@ class BrushSetting(StrEnum):
     ROTATION_JITTER = "rotationJitter"
     SPACING_JITTER = "spacingJitter"
 
+
+class EraserBrush(StrEnum):
+    HARD = auto()
+    SOFT = auto()
+
+
+ERASER_BRUSH_VALUES = {
+    EraserBrush.HARD: {},
+    EraserBrush.SOFT: {BrushSetting.HARDNESS: 0.5},
+}
 
 BRUSH_SETTING_MIN = 0
 BRUSH_SETTING_MAX = 100

@@ -151,9 +151,10 @@ namespace
 
             for (auto* command : beforeCommand.second)
             {
-                // Keep held annotations on the current frame only if there is
-                // no new annotation to add
-                if (levelIndex == 1 && paintEffects.hold != 0 && !isNewAnnotation)
+                // Keep held annotations on the current frame only if there is no new annotation to add
+                const bool isHeld = levelIndex == 1 && paintEffects.hold != 0 && !isNewAnnotation;
+
+                if (isHeld)
                 {
                     isHoldedCommandsInFirstLevel = true;
                     command->ghostOn = true;
@@ -187,7 +188,7 @@ namespace
                     currentFrameCommands->push_back(command);
                 }
 
-                if (paintEffects.ghost != 0 && paintEffects.ghostBefore >= ghostLevel)
+                if (!isHeld && paintEffects.ghost != 0 && paintEffects.ghostBefore >= ghostLevel)
                 {
                     command->ghostOn = true;
                     setFrameDependent(command, true);
@@ -345,6 +346,7 @@ namespace IPCore
         const IntProperty* rotateToStrokeP = c->property<IntProperty>("rotateToStroke");
         const FloatProperty* angleP = c->property<FloatProperty>("angle");
         const FloatProperty* squishP = c->property<FloatProperty>("squish");
+        const FloatProperty* flowP = c->property<FloatProperty>("flow");
         const IntProperty* blendModeP = c->property<IntProperty>("blendMode");
 
         const float width = widthP && widthP->size() ? widthP->front() : 0.01f;
@@ -377,7 +379,10 @@ namespace IPCore
             rotateToStrokeP != nullptr && rotateToStrokeP->size() > 0 ? rotateToStrokeP->front() != 0 : defaults.rotateToStroke;
         const float angle = angleP != nullptr && angleP->size() > 0 ? angleP->front() : defaults.angle;
         const float squish = squishP != nullptr && squishP->size() > 0 ? squishP->front() : defaults.squish;
-        const unsigned int blendMode = blendModeP && blendModeP->size() ? blendModeP->front() : Paint::PolyLine::BlendNormal;
+        const float flow = flowP != nullptr && flowP->size() > 0 ? flowP->front() : defaults.flow;
+        const auto blendMode = (blendModeP != nullptr && blendModeP->size() != 0)
+                                   ? static_cast<Paint::PolyLine::StampBlendMode>(blendModeP->front())
+                                   : Paint::PolyLine::StampBlendMode::Normal;
 
         p.width = width;
         p.color = color;
@@ -385,7 +390,8 @@ namespace IPCore
         p.debug = debug;
         p.join = (Path::JoinStyle)join;
         p.cap = (Path::CapStyle)cap;
-        p.mode = (Paint::PolyLine::Mode)mode;
+        p.mode =
+            blendMode == Paint::PolyLine::StampBlendMode::Eraser ? Paint::PolyLine::EraseMode : static_cast<Paint::PolyLine::Mode>(mode);
         p.splat = splat ? true : false;
         p.smoothingWidth = p.splat ? 0.25 : 1.0;
         p.version = version;
@@ -394,7 +400,7 @@ namespace IPCore
         p.duration = duration;
         p.hardness = hardness;
         p.tipTexture = brushEntry.has_value() ? brushEntry->tip : "";
-        p.stampBlendMode = (Paint::PolyLine::StampBlendMode)blendMode;
+        p.stampBlendMode = blendMode;
 
         // Per-point widths are present when widthP has one entry per point.
         // Allow widthP to lag pointsP by one: the Mu layer inserts the point and
@@ -426,7 +432,7 @@ namespace IPCore
                     {
                         TwkPaint::BrushParams params;
                         params.radius = p.width;
-                        params.opacity = p.color[3];
+                        params.opacity = flow;
                         params.spacingBias = spacingBias;
                         params.spacingJitter = spacingJitter;
                         params.opacityJitter = opacityJitter;
@@ -450,7 +456,7 @@ namespace IPCore
 
                     if (rawCount == 1)
                     {
-                        p.stampInstances.push_back({point, w, p.color[3], angle, squish});
+                        p.stampInstances.push_back({point, w, flow, angle, squish});
                     }
                 }
 

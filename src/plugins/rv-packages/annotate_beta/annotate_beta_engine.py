@@ -4,7 +4,7 @@
 import math
 from collections.abc import Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import NamedTuple
 
@@ -66,7 +66,7 @@ class ToolState:
     color: object  # QtGui.QColor
     size: int = constants.DEFAULT_SIZE
     opacity: int = constants.DEFAULT_OPACITY
-    color_modifier: constants.ColorModifier = constants.ColorModifier.NORMAL
+    blend_mode: constants.StampBlendMode = constants.StampBlendMode.NORMAL
     filled: bool = False
 
 
@@ -76,7 +76,7 @@ class DrawSettings:
 
     tool_states: dict
     tool: constants.Tool = constants.Tool.PEN
-    eraser_brush: constants.EraserBrush = constants.EraserBrush.CIRCLE
+    eraser_brush: constants.EraserBrush = constants.EraserBrush.HARD
     brush_name: str = constants.PEN_BRUSH
     brush_values: dict[constants.BrushSetting, float] = field(default_factory=dict)
     font_family: str = constants.DEFAULT_FONT_FAMILY
@@ -480,27 +480,24 @@ class AnnotateDrawEngine:
         # zoom's _screen_scale(), not the stale value from the previous stroke.
         self._pen_stroke_width = self._stroke_width(source_name)
         tool = self._settings.tool
-        brush_values = {}
-        if self._stylus_erasing:
-            erase = True
-            brush = self._settings.eraser_brush
+        style = self._settings.tool_state
+        if self._stylus_erasing or tool == constants.Tool.ERASER:
+            brush = constants.PEN_BRUSH
+            brush_values = constants.ERASER_BRUSH_VALUES[self._settings.eraser_brush]
+            style = replace(style, blend_mode=constants.StampBlendMode.ERASER)
+        elif tool == constants.Tool.BRUSH:
+            brush = self._settings.brush_name
+            brush_values = self._settings.brush_values
         else:
-            erase = tool == constants.Tool.ERASER
-            if tool == constants.Tool.BRUSH:
-                brush = self._settings.brush_name
-                brush_values = self._settings.brush_values
-            elif tool == constants.Tool.ERASER:
-                brush = self._settings.eraser_brush
-            else:
-                brush = constants.PEN_BRUSH
+            brush = constants.PEN_BRUSH
+            brush_values = {}
         self._pen_stroke = paint.new_stroke(
             paint_frame,
             image_point,
             self._pressure_width(event),
             brush,
             brush_values,
-            erase,
-            self._settings.tool_state,
+            style,
         )
         self._auto_mark_frame()
         self._pen_last_point = image_point

@@ -50,6 +50,9 @@ SET(_shaders
     ReplaceFrag
     SoftCloneFrag
     SoftEraseFrag
+    StampPaintFrag
+    StampEraseFrag
+    StampDodgeBurnFrag
     StereoScanlineFrag
     StereoCheckerFrag
     CrosshatchBGFrag

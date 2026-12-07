@@ -75,7 +75,7 @@ namespace TwkGLF
     //
     // set uniforms of type float, int, or matrix
     //
-    void GLPipeline::setUniformFloat(const char* name, size_t no, GLfloat* data)
+    void GLPipeline::setUniformFloat(const char* name, size_t no, const GLfloat* data)
     {
 #ifdef NDEBUG
         try

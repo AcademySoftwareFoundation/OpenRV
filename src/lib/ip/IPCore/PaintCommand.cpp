@@ -247,22 +247,55 @@ namespace IPCore
 
         namespace
         {
-            // primitiveData points into vertexData so moving the struct is safe, copying it would dangle.
+            constexpr size_t kVerticesPerQuad = 4;
+            constexpr size_t kTrianglesPerQuad = 2;
+            constexpr size_t kIndicesPerTriangle = 3;
+
+            // Splits a quad into two triangles (i.e. (0, 1, 2) and (0, 2, 3)) along the bottom-left to top-right diagonal.
+            constexpr std::array<unsigned int, kTrianglesPerQuad * kIndicesPerTriangle> kQuadIndices = {{0, 1, 2, 0, 2, 3}};
+
             struct StampQuads
             {
                 std::vector<float> vertexData;
-                PrimitiveData primitiveData;
+                std::vector<unsigned int> indexData;
                 std::vector<VertexAttribute> vertexAttributes;
+                size_t vertexCount{0};
+                size_t triangleCount{0};
             };
 
-            // CPU-batches stamp instances into GL_QUADS vertex data.
-            // VBO layout matches PolyLine::build(): tightly packed, no index buffer.
-            // Each stamp is 4 vertices with UV in [0,1], rotated by angle, scaled by radius/squish.
-            // NOTE: can be replaced by VAO + glDrawArraysInstanced (GL 3.3) if OpenGL is upgraded.
-            // The CPU vertex expansion loop below would be eliminated entirely.
+            PrimitiveData makeStampPrimitives(StampQuads& quads)
+            {
+                return {quads.vertexData.data(), quads.indexData.data(), GL_TRIANGLES,
+                        quads.vertexCount,       quads.triangleCount,    quads.vertexData.size() * sizeof(float)};
+            }
+
+            void renderFrameQuad(GLState& glState, GLPipeline& pipeline, const GLFBO& target)
+            {
+                // The corners are already in clip space, so both matrices can be set to identity.
+                const Mat44f identity;
+                pipeline.setProjection(identity);
+                pipeline.setModelview(identity);
+                pipeline.setViewport(0, 0, static_cast<int>(target.width()), static_cast<int>(target.height()));
+
+                std::array positions{-1.f, -1.f, 1.f, -1.f, 1.f, 1.f, -1.f, 1.f};
+                auto indices = kQuadIndices;
+                PrimitiveData primitives(positions.data(), indices.data(), GL_TRIANGLES, kVerticesPerQuad, kTrianglesPerQuad,
+                                         positions.size() * sizeof(float));
+
+                std::vector<VertexAttribute> attributes;
+                attributes.emplace_back("in_Position", GL_FLOAT, 2, 0, 0);
+
+                RenderPrimitives renderPrimitives(glState.activeGLProgram(), primitives, attributes, glState.vboList());
+                renderPrimitives.setupAndRender();
+            }
+
+            // CPU-batches stamp instances into indexed GL_TRIANGLES data. Each stamp is 4 vertices with UV in [0,1], rotated by angle and
+            // scaled by radius/squish, drawn as 2 triangles through 6 indices.
+            //
+            // NOTE: with geometry instancing, available from OpenGL 3.3, each stamp would be one instance of a shared quad and this CPU
+            // expansion loop would go away and the corner math would move into the vertex shader.
             StampQuads buildStampQuads(const std::vector<StampInstance>& stamps)
             {
-                constexpr size_t kVerticesPerQuad = 4;
                 constexpr float kDegreesToRadians = 3.14159265f / 180.f;
 
                 const size_t stampCount = stamps.size();
@@ -295,12 +328,22 @@ namespace IPCore
                     {0.f, 1.f, -1.f, 1.f},
                 }};
 
+                result.indexData.reserve(kQuadIndices.size() * stampCount);
+
                 for (size_t i = 0; i < stampCount; ++i)
                 {
                     const auto& stamp = stamps[i];
                     const float cosAngle = std::cos(stamp.angle * kDegreesToRadians);
                     const float sinAngle = std::sin(stamp.angle * kDegreesToRadians);
-                    size_t vertexIndex = kVerticesPerQuad * i;
+                    const auto firstVertex = static_cast<unsigned int>(kVerticesPerQuad * i);
+
+                    // Since stamp i owns vertices from firstVertex to firstVertex+3, its indices are offset by firstVertex.
+                    for (const unsigned int quadIndex : kQuadIndices)
+                    {
+                        result.indexData.push_back(firstVertex + quadIndex);
+                    }
+
+                    size_t vertexIndex = firstVertex;
                     for (const QuadCorner& corner : kQuadCorners)
                     {
                         result.vertexData[(2 * vertexIndex) + 0] = corner.u;
@@ -318,12 +361,124 @@ namespace IPCore
                     }
                 }
 
-                result.primitiveData = PrimitiveData(result.vertexData.data(), nullptr, GL_QUADS, vertexCount, stampCount,
-                                                     result.vertexData.size() * sizeof(float));
+                result.vertexCount = vertexCount;
+                result.triangleCount = kTrianglesPerQuad * stampCount;
                 result.vertexAttributes.emplace_back("in_TexCoord0", GL_FLOAT, 2, 0, 0);
                 result.vertexAttributes.emplace_back("in_Position", GL_FLOAT, 2, static_cast<int>(positionBlockOffset * sizeof(float)), 0);
                 result.vertexAttributes.emplace_back("in_Opacity", GL_FLOAT, 1, static_cast<int>(opacityBlockOffset * sizeof(float)), 0);
                 return result;
+            }
+
+            void drawStampsToStrokeTexture(const CommandContext& context, const Color& color, const std::string& tipTexture, float hardness,
+                                           const std::vector<StampInstance>& stamps)
+            {
+                const unsigned int textureId = BrushTextureManager::instance().getTexture(tipTexture);
+
+                GLPipeline* pipeline = context.glState->useGLProgram(texturePaintStampGLProgram());
+                pipeline->setProjection(context.projMatrix);
+                pipeline->setModelview(context.modelviewMatrix);
+                pipeline->setViewport(0, 0, static_cast<int>(context.strokeRender->width()),
+                                      static_cast<int>(context.strokeRender->height()));
+                pipeline->setUniformFloat("uniformColor", 3, &color[0]);
+                pipeline->setUniformFloat("hardness", 1, &hardness);
+
+                int tipUnit = 0;
+                pipeline->setUniformInt("brushTip", 1, &tipUnit);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, textureId);
+
+                context.strokeRender->bind();
+                glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+                StampQuads quads = buildStampQuads(stamps);
+                PrimitiveData primitives = makeStampPrimitives(quads);
+                RenderPrimitives renderPrimitives(context.glState->activeGLProgram(), primitives, quads.vertexAttributes,
+                                                  context.glState->vboList());
+                renderPrimitives.setupAndRender();
+            }
+
+            void compositeStroke(const CommandContext& context, const GLProgram* program, float opacity, const GLFBO* original)
+            {
+                GLPipeline* pipeline = context.glState->useGLProgram(program);
+                context.currentRender->bind();
+
+                int strokeUnit = 0;
+                pipeline->setUniformInt("stroke", 1, &strokeUnit);
+                pipeline->setUniformFloat("opacity", 1, &opacity);
+                glActiveTexture(GL_TEXTURE0);
+                context.strokeRender->bindColorTexture(0);
+
+                if (original != nullptr)
+                {
+                    int originalUnit = 1;
+                    pipeline->setUniformInt("original", 1, &originalUnit);
+                    glActiveTexture(GL_TEXTURE0 + originalUnit);
+                    original->bindColorTexture(0);
+                }
+
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                renderFrameQuad(*context.glState, *pipeline, *context.currentRender);
+
+                if (original != nullptr)
+                {
+                    original->unbindColorTexture();
+                    glActiveTexture(GL_TEXTURE0);
+                }
+                context.strokeRender->unbindColorTexture();
+            }
+
+            void compositeDodgeBurnStroke(const CommandContext& context, const Vec3f& gain)
+            {
+                GLPipeline* pipeline = context.glState->useGLProgram(texturePaintDodgeBurnGLProgram());
+                context.currentRender->bind();
+
+                int strokeUnit = 0;
+                pipeline->setUniformInt("stroke", 1, &strokeUnit);
+                pipeline->setUniformFloat("gain", 3, &gain[0]);
+                glActiveTexture(GL_TEXTURE0);
+                context.strokeRender->bindColorTexture(0);
+
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                renderFrameQuad(*context.glState, *pipeline, *context.currentRender);
+
+                context.strokeRender->unbindColorTexture();
+            }
+
+            Color ghostAdjustedColor(const Command& command, const Color& color)
+            {
+                const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(&command);
+                if (localCommand == nullptr || !localCommand->ghostOn)
+                {
+                    return color;
+                }
+
+                const auto& ghost = localCommand->ghostColor;
+                return {ghost.x, ghost.y, ghost.z, color.w * ghost.w};
+            }
+
+            Vec3f dodgeBurnGain(const Command& command, PolyLine::StampBlendMode blendMode, const Color& color)
+            {
+                const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(&command);
+                if (localCommand != nullptr && localCommand->ghostOn)
+                {
+                    const auto& ghost = localCommand->ghostColor;
+                    return {ghost.x, ghost.y, ghost.z};
+                }
+
+                constexpr float kMaxDodgeFactor = 2.0f;
+                constexpr float kMinBurnFactor = 0.25f;
+
+                const float intensity = color.w;
+                const bool isDodge = blendMode == PolyLine::StampBlendMode::Dodge;
+                const float fullOpacityFactor = isDodge ? kMaxDodgeFactor : kMinBurnFactor;
+                const float factor = 1.0f + (intensity * (fullOpacityFactor - 1.0f));
+
+                return {color.x * factor, color.y * factor, color.z * factor};
             }
         } // namespace
 
@@ -404,32 +559,10 @@ namespace IPCore
             //////////////////////////////////////////////////////////////////////////
 
             // determine effective stroke color (respects ghost mode)
-            Color pcolor;
-            const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            bool isGhostOn = (localCommand != nullptr) ? localCommand->ghostOn : false;
-            pcolor = isGhostOn ? localCommand->ghostColor : color;
+            Color pcolor = ghostAdjustedColor(*this, color);
 
             if (isStamp)
             {
-                // Brush properties come from the brush catalogue and the stroke's own overrides (see PaintIPNode::compilePenComponent) —
-                // resolve the tip texture at render time since that's the only place with a GL context.
-                const unsigned int textureId = BrushTextureManager::instance().getTexture(tipTexture);
-
-                GLPipeline* stampPipeline = glState->useGLProgram(texturePaintReplaceGLProgram());
-                stampPipeline->setProjection(context.projMatrix);
-                stampPipeline->setModelview(context.modelviewMatrix);
-                stampPipeline->setViewport(0, 0, w, h);
-
-                stampPipeline->setUniformFloat("uniformColor", 3, &(pcolor[0]));
-
-                int tipUnit = 1;
-                stampPipeline->setUniformInt("brushTip", 1, &tipUnit);
-                glActiveTexture(GL_TEXTURE0 + 1);
-                glBindTexture(GL_TEXTURE_2D, textureId);
-
-                float stampHardness = hardness;
-                stampPipeline->setUniformFloat("hardness", 1, &stampHardness);
-
                 if (context.hasStencil)
                 {
                     glEnable(GL_SCISSOR_TEST);
@@ -437,59 +570,32 @@ namespace IPCore
                               context.stencilBox[3] - context.stencilBox[1]);
                 }
 
-                auto stampQuads = buildStampQuads(localPoly->stampInstances);
+                drawStampsToStrokeTexture(context, pcolor, tipTexture, hardness, localPoly->stampInstances);
 
-                // BlendMarker uses two-pass isolation: GL_MAX into a cleared currentFBO
-                // (prevents intra-stroke opacity accumulation), then composite the
-                // background under the result via ONE_MINUS_DST_ALPHA.
-                if (stampBlendMode == BlendMarker)
+                switch (stampBlendMode)
                 {
-
-                    // Pass 1: stamps into cleared currentFBO
-                    glDisable(GL_BLEND);
-                    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-                    glClear(GL_COLOR_BUFFER_BIT);
-                    glEnable(GL_BLEND);
-                    glBlendEquationSeparate(GL_MAX, GL_MAX);
-                    glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
-                    {
-                        RenderPrimitives rpStamp(glState->activeGLProgram(), stampQuads.primitiveData, stampQuads.vertexAttributes,
-                                                 glState->vboList());
-                        rpStamp.setupAndRender();
-                    }
-                    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-
-                    // Pass 2: composite background under stamps
-                    GLPipeline* bgPipeline = glState->useGLProgram(textureRectGLProgram());
-                    bgPipeline->setModelview(identity);
-                    bgPipeline->setProjection(projMat);
-                    bgPipeline->setViewport(0, 0, w, h);
-                    int bgUnit = 0;
-                    bgPipeline->setUniformInt("texture0", 1, &bgUnit);
-                    glActiveTexture(GL_TEXTURE0);
-                    textureFBO->bindColorTexture(0);
-                    glEnable(GL_BLEND);
-                    glBlendFuncSeparate(GL_ONE_MINUS_DST_ALPHA, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
-                    {
-                        RenderPrimitives rpBg(glState->activeGLProgram(), buffer, attributeInfo2, glState->vboList());
-                        rpBg.setupAndRender();
-                    }
-                    textureFBO->unbindColorTexture();
+                case StampBlendMode::Eraser:
+                {
+                    compositeStroke(context, texturePaintEraseGLProgram(), pcolor[3], originalFBO);
+                    break;
                 }
-                else
+                case StampBlendMode::Normal:
                 {
-                    glEnable(GL_BLEND);
-                    if (stampBlendMode == BlendAdditive)
-                        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
-                    else
-                        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                    RenderPrimitives rpStamp(glState->activeGLProgram(), stampQuads.primitiveData, stampQuads.vertexAttributes,
-                                             glState->vboList());
-                    rpStamp.setupAndRender();
+                    compositeStroke(context, texturePaintStrokeGLProgram(), pcolor[3], nullptr);
+                    break;
+                }
+                case StampBlendMode::Dodge:
+                case StampBlendMode::Burn:
+                {
+                    compositeDodgeBurnStroke(context, dodgeBurnGain(*this, stampBlendMode, color));
+                    break;
+                }
                 }
 
                 if (context.hasStencil)
+                {
                     glDisable(GL_SCISSOR_TEST);
+                }
             }
             else
             {
@@ -862,9 +968,7 @@ namespace IPCore
         void Text::execute(CommandContext& context) const
         {
             // Determine effective text colour (ghost mode support)
-            const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            const bool isGhostOn = (localCommand != nullptr) ? localCommand->ghostOn : false;
-            Color textColor = isGhostOn ? localCommand->ghostColor : color;
+            const Color textColor = ghostAdjustedColor(*this, color);
 
             // All text renders via QPainter → QImage → GL texture.
             // Pre-Qt sessions without fontFamily set use the system default font.
@@ -1320,12 +1424,8 @@ namespace IPCore
             const TwkGLF::GLProgram* prog = rectShapeGLProgram();
 
             // Determine effective colours (ghost mode support)
-            const auto* localCmd = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            const bool isGhost = localCmd && localCmd->ghostOn;
-            const Color effectiveBorder = isGhost ? localCmd->ghostColor : borderColor;
-            const Color effectiveInner = isGhost ? Color(localCmd->ghostColor.x, localCmd->ghostColor.y, localCmd->ghostColor.z,
-                                                         innerColor.w > 0.0f ? localCmd->ghostColor.w : 0.0f)
-                                                 : innerColor;
+            const Color effectiveInner = ghostAdjustedColor(*this, innerColor);
+            const Color effectiveBorder = ghostAdjustedColor(*this, borderColor);
 
             // Bounding-box quad corners: BL BR TR TL
             float verts[8] = {min.x, min.y, max.x, min.y, max.x, max.y, min.x, max.y};
@@ -1368,12 +1468,8 @@ namespace IPCore
         {
             const TwkGLF::GLProgram* prog = ellipseShapeGLProgram();
 
-            const auto* localCmd = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            const bool isGhost = localCmd && localCmd->ghostOn;
-            const Color effectiveBorder = isGhost ? localCmd->ghostColor : borderColor;
-            const Color effectiveInner = isGhost ? Color(localCmd->ghostColor.x, localCmd->ghostColor.y, localCmd->ghostColor.z,
-                                                         innerColor.w > 0.0f ? localCmd->ghostColor.w : 0.0f)
-                                                 : innerColor;
+            const Color effectiveBorder = ghostAdjustedColor(*this, borderColor);
+            const Color effectiveInner = ghostAdjustedColor(*this, innerColor);
 
             float verts[8] = {min.x, min.y, max.x, min.y, max.x, max.y, min.x, max.y};
 
@@ -1413,12 +1509,8 @@ namespace IPCore
         {
             const TwkGLF::GLProgram* prog = arrowShapeGLProgram();
 
-            const auto* localCmd = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            const bool isGhost = localCmd && localCmd->ghostOn;
-            const Color effectiveBorder = isGhost ? localCmd->ghostColor : borderColor;
-            const Color effectiveInner = isGhost ? Color(localCmd->ghostColor.x, localCmd->ghostColor.y, localCmd->ghostColor.z,
-                                                         innerColor.w > 0.0f ? localCmd->ghostColor.w : 0.0f)
-                                                 : innerColor;
+            const Color effectiveInner = ghostAdjustedColor(*this, innerColor);
+            const Color effectiveBorder = ghostAdjustedColor(*this, borderColor);
 
             // Bounding box: expand by thickness + borderWidth on all sides
             const float margin = thickness * 3.0f + borderWidth; // 3× = head half-width (2.5×) + AA
@@ -1461,9 +1553,7 @@ namespace IPCore
         {
             const TwkGLF::GLProgram* prog = lineShapeGLProgram();
 
-            const auto* localCmd = dynamic_cast<const PaintIPNode::LocalCommand*>(this);
-            const bool isGhost = localCmd && localCmd->ghostOn;
-            const Color effectiveBorder = isGhost ? localCmd->ghostColor : borderColor;
+            const Color effectiveBorder = ghostAdjustedColor(*this, borderColor);
 
             // Margin must be at least as large as the SDF AA band (0.001) plus
             // the border half-width so that the capsule silhouette and its AA
@@ -1554,8 +1644,8 @@ namespace IPCore
                 const Mat44f model = root->imageMatrix;
                 const Mat44f proj = root->projectionMatrix;
 
-                CommandContext commandContext(proj, model, fbo, textureFBO, currentFBO, context.glState, context.hasStencil,
-                                              context.stencilBox, root->width, root->height);
+                CommandContext commandContext(proj, model, fbo, textureFBO, currentFBO, context.strokeRender, context.glState,
+                                              context.hasStencil, context.stencilBox, root->width, root->height);
 
                 //
                 // to speed up the rendering, we execute all consecutive text

@@ -31,6 +31,9 @@ extern const char* ap_stamp_texture_frag;
 extern const char* EraseVertex_glsl;
 extern const char* EraseFrag_glsl;
 extern const char* SoftEraseFrag_glsl;
+extern const char* StampPaintFrag_glsl;
+extern const char* StampEraseFrag_glsl;
+extern const char* StampDodgeBurnFrag_glsl;
 extern const char* CloneVertex_glsl;
 extern const char* CloneFrag_glsl;
 extern const char* SoftCloneFrag_glsl;
@@ -170,6 +173,11 @@ namespace TwkGLF
         glAttachShader(m_programId, f);
         TWK_GLDEBUG;
 
+        // OpenGL 2.1 doesn't draw unless attribute 0 is enabled. Since the position is supplied on every draw, pinning it to location 0
+        // prevents the linker from giving it to another attribute.
+        glBindAttribLocation(m_programId, 0, "in_Position");
+        TWK_GLDEBUG;
+
         glLinkProgram(m_programId);
 
         status = GL_TRUE;
@@ -282,7 +290,7 @@ namespace TwkGLF
 
     const GLProgram* paintTessellateGLProgram() { return basicGLProgram(ReplaceColoredVertex_glsl, PaintColoredFrag_glsl); }
 
-    const GLProgram* texturePaintReplaceGLProgram()
+    const GLProgram* texturePaintStampGLProgram()
     {
         static const GLProgram* prog = nullptr;
         if (!prog)
@@ -290,5 +298,11 @@ namespace TwkGLF
                                           std::string(ap_compat_gl21) + ap_stamp_texture_frag);
         return prog;
     }
+
+    const GLProgram* texturePaintEraseGLProgram() { return basicGLProgram(TextureVertex_glsl, StampEraseFrag_glsl); }
+
+    const GLProgram* texturePaintStrokeGLProgram() { return basicGLProgram(TextureVertex_glsl, StampPaintFrag_glsl); }
+
+    const GLProgram* texturePaintDodgeBurnGLProgram() { return basicGLProgram(TextureVertex_glsl, StampDodgeBurnFrag_glsl); }
 
 } // namespace TwkGLF

@@ -335,7 +335,7 @@ inline void getUniformGLMatrix(GLuint p, const unsigned int loc, GLfloat* mat)
     TWK_GLDEBUG;
 }
 
-inline bool setUniformGLFloat(GLuint p, const unsigned int loc, size_t no, GLfloat* data)
+inline bool setUniformGLFloat(GLuint p, const unsigned int loc, size_t no, const GLfloat* data)
 {
     switch (no)
     {
