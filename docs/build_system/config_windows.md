@@ -14,7 +14,7 @@ Imath               : 3.2.2
 NumPy               : 2.3.0
 OCIO                : 2.5.0
 OpenEXR             : 3.4.3
-OpenSSL             : 3.6.0
+OpenSSL             : 3.5.10
 Python              : 3.13.18
 Qt                  : 6.8.3 ** RV Still on 6.5.3 pending work
 Visual Studio       : 2022 (MSVC v143 14.40.X)
@@ -27,7 +27,7 @@ Imath               : 3.1.12
 NumPy               : 1.26.4
 OCIO                : 2.4.2
 OpenEXR             : 3.3.6
-OpenSSL             : 3.4.0
+OpenSSL             : 3.5.10
 Python              : 3.11.18
 Qt                  : 6.5.3
 Visual Studio       : 2022 (MSVC v143 14.40.X)
