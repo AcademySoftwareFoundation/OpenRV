@@ -1762,6 +1762,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
     State state = data();
     state.scrubFrameOrigin = frame();
     state.playingBefore = (isPlaying());
+    state.scrubbed = false;
     state.pushed = true;
 }
 
@@ -1770,18 +1771,32 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
     State state = data();
     if (!state.pushed) return;
 
+    let isPointer3 = (event.name() == "pointer-3--release");
+
     try
     {
         recordPixelInfo(event);
-        qt.QTimer ct = state.clickTimer;
-        ct.start();
+        if (!isPointer3)
+        {
+            qt.QTimer ct = state.clickTimer;
+            ct.start();
+        }
         scrubAudio(false);
     }
     catch (...) {;}
     state.pushed = false;
+
+    //
+    //  If this release came from pointer-3 and the user did not scrub,
+    //  fall back to the normal right-click popup menu.
+    //
+    if (!state.scrubbed && isPointer3)
+    {
+        popupMenu(event, nil);
+    }
 }
 
-\: dragScrub (void; bool enable, Event event)
+\: dragScrub (void; bool enable, float speed, Event event)
 {
     State state = data();
     if (!state.pushed) return;
@@ -1791,7 +1806,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
         d  = event.domain(),
         relScale = numFrames()/d.x,
         absScale = 1.0/3.0, 
-        nf = min(relScale,absScale) * (p1.x - p0.x) + state.scrubFrameOrigin;
+        nf = min(relScale,absScale) * speed * (p1.x - p0.x) + state.scrubFrameOrigin;
 
     if (!state.scrubAudio) scrubAudio(false);
 
@@ -2168,7 +2183,11 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
 {
     State state = data();
 
-    let dp = event.pointer() - event.reference(),
+    let devicePixelRatio = devicePixelRatio();
+    let pointer   = event.pointer() * devicePixelRatio,
+        reference = event.reference() * devicePixelRatio;
+
+    let dp = pointer - reference,
         d  = event.domain(),
         ds = state.downScale,
         m  = abs(dp.x / d.x) * ds * 2.0,
@@ -2181,7 +2200,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
                        float(viewSize().y - ms[2] - ms[3])/2.0 + float(ms[3]));
 
     let normalizer = math.max(float(viewSize().y - ms[2] - ms[3]), 0.01),
-        focus      = (center - event.reference())/(ds*normalizer),
+        focus      = (center - reference)/(ds*normalizer),
         diff       = (focus/ds - focus/ns)*ds + state.downPoint;
 
     setScale(ns);
@@ -3251,9 +3270,11 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
 {
     State state = data();
     state.dragDropOccuring = false;
+    state.ddNoSequence = (event.modifiers() & Event.Alt) != 0;
     recordPixelInfo(event);
 
     let kind = event.contentType(),
+        tag = if state.ddNoSequence then "drop-no-sequence" else "drop",
         F    = if state.ddDropFunc eq nil 
                     then ddNoop(0,)
                     else state.ddDropFunc(state.ddRegion,);
@@ -3263,7 +3284,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
         let root = string.split(file, "/").back(),
             ext  = string.split(root, ".").back(),
             f    = frameEnd(),
-            F    = if Fin eq nil then (\: (void; string s) { addSources(string[] {s},"drop"); }) else Fin;
+            F    = if Fin eq nil then (\: (void; string s) { addSources(string[] {s}, tag); }) else Fin;
 
         try
         {
@@ -3295,7 +3316,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
             qt.QTimer dt = state.ddDropTimer;
             dt.start();
         }
-        else loadFile(filepath, F);
+        else loadFile(filepath, if state.ddRegion == 1 then (\: (void; string s) { addSources(string[] {s}, tag); }) else F);
     }
     else if (kind == Event.URLObject ||
              kind == Event.TextObject)  //  Chrome URL drops come accross as "Text"
@@ -4446,18 +4467,64 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
     }
 }
 
+\: exceptionMessage (string; exception error)
+{
+    // string(error) gives 'exception: "<message>"', with the message quoted and its quotes escaped (backslashes, as in
+    // Windows paths, are left alone). Mu exceptions have no accessor for the raw message, so undo that formatting.
+    let prefix = "exception: \"";
+    string text = string(error);
+
+    if (text.size() > prefix.size() && text.substr(0, prefix.size()) == prefix)
+    {
+        let messageLength = text.size() - prefix.size() - 1;
+        // substr treats a length of 0 as "to the end", so handle the empty message explicitly.
+        text = if messageLength > 0 then text.substr(prefix.size(), messageLength) else "";
+    }
+
+    return regex.replace("\\\\\"", text, "\"");
+}
+
 \: exportFrame (void; Event ev, (void;string) outputFunc)
 {
     State state = data();
+    string filename;
 
     try
     {
-        string f = saveFileDialog(false);
-        outputFunc(f);
+        filename = saveFileDialog(false);
     }
     catch (...)
     {
         displayFeedback("Cancelled");
+        return;
+    }
+
+    // saveFileDialog returns an empty name when the user declines to overwrite or to save to an unwritable location.
+    if (filename eq nil || filename == "")
+    {
+        displayFeedback("Cancelled");
+        return;
+    }
+
+    try
+    {
+        outputFunc(filename);
+    }
+    catch (exception writeError)
+    {
+        alertPanel(true, // associated panel (sheet on OSX)
+                   ErrorAlert,
+                   "ERROR: Unable to export the frame",
+                   exceptionMessage(writeError),
+                   "OK", nil, nil);
+    }
+    catch (...)
+    {
+        alertPanel(true, // associated panel (sheet on OSX)
+                   ErrorAlert,
+                   "ERROR: Unable to export the frame",
+                   "Writing \"%s\" failed." % filename,
+                   "OK", nil, nil);
     }
 }
 
@@ -6326,11 +6393,13 @@ global bool debugGC = false;
             menuSeparator(),
             menuItem("Play All Frames", "key-down--A", "playcontrol_category", ~toggleRealtime, realtimeState),
                 subMenu("FPS", MenuItem[] {
+                    menuItem("23.98", "", "playcontrol_category", ~setFPSFunc(23.98), rangeState),
                     menuItem("24", "", "playcontrol_category", ~setFPSFunc(24.0), rangeState),
                     menuItem("25", "", "playcontrol_category", ~setFPSFunc(25.0), rangeState),
-                    menuItem("23.98", "", "playcontrol_category", ~setFPSFunc(23.98), rangeState),
-                    menuItem("30", "", "playcontrol_category", ~setFPSFunc(30.0), rangeState),
                     menuItem("29.97", "", "playcontrol_category", ~setFPSFunc(29.97), rangeState),
+                    menuItem("30", "", "playcontrol_category", ~setFPSFunc(30.0), rangeState),
+                    menuItem("59.94", "", "playcontrol_category", ~setFPSFunc(59.94), rangeState),
+                    menuItem("60", "", "playcontrol_category", ~setFPSFunc(60.0), rangeState),
                     menuSeparator(),
                     menuItem("Custom...", "key-down--F", "playcontrol_category", enterFPS, rangeState)
                 }),
@@ -6958,7 +7027,7 @@ global bool debugGC = false;
     bind("pointer-1--control--drag", "panzoom_category", dragZoom);
     bind("pointer-1--control--push", "panzoom_category", beginMoveOrZoom);
     bind("pointer-1--control-shift--push", "panzoom_category", beginMoveOrZoom);
-    bind("pointer-1--drag", "playcontrol_category", dragScrub(false,), "Scrub Frames");
+    bind("pointer-1--drag", "playcontrol_category", dragScrub(false, 1.0,), "Scrub Frames");
     bind("pointer-1--push", "playcontrol_category", beginScrub);
     bind("pointer-1--release", "playcontrol_category", releaseScrub);
     bind("pointer-1--double", "playcontrol_category", doubleClick);
@@ -6976,7 +7045,9 @@ global bool debugGC = false;
     bind("pointer-2--shift--drag", "panzoom_category", dragMoveLocked(true,), "Translate View");
     bind("pointer-2--push", "panzoom_category", beginMoveOrZoom);
     bind("pointer-2--shift--push", "panzoom_category", beginMoveOrZoom);
-    bind("pointer-3--push", popupMenu(,nil), "Popup Menu");
+    bind("pointer-3--push", "playcontrol_category", beginScrub);
+    bind("pointer-3--drag", "playcontrol_category", dragScrub(false, 10.0,), "Scrub Frames 10x");
+    bind("pointer-3--release", "playcontrol_category", releaseScrub);
 
     bind("toggle-hud-info-widget", "system_category", toggleInfo, "Toggle info widget via event");
     bind("toggle-hud-timeline-widget", "system_category", toggleTimeline, "Toggle timeline widget via event");
@@ -6986,10 +7057,10 @@ global bool debugGC = false;
     //  back-door scrubbing, works even if scrubbing is "disabled"
     //
     bind("pointer-1--control-shift--push", "playcontrol_category", beginScrub);
-    bind("pointer-1--control-shift--drag", "playcontrol_category", dragScrub(true,), "Scrub Frames");
+    bind("pointer-1--control-shift--drag", "playcontrol_category", dragScrub(true, 1.0,), "Scrub Frames");
     bind("pointer-1--control-shift--release", "playcontrol_category", releaseScrub);
     bind("stylus-pen--control-shift--push", "playcontrol_category", beginScrub);
-    bind("stylus-pen--control-shift--drag", "playcontrol_category", dragScrub(true,), "Scrub Frames");
+    bind("stylus-pen--control-shift--drag", "playcontrol_category", dragScrub(true, 1.0,), "Scrub Frames");
     bind("stylus-pen--control-shift--release", "playcontrol_category", releaseScrub);
 
     bind("pointer-1--shift--push", "info_category", \: (void; Event event)
@@ -7020,7 +7091,7 @@ global bool debugGC = false;
     bind("stylus-pen--control--drag", "viewmode_category", dragZoom);
     bind("stylus-pen--control--push", "viewmode_category", beginMoveOrZoom);
     bind("stylus-pen--control-shift--push", "viewmode_category", beginMoveOrZoom);
-    bind("stylus-pen--drag", "playcontrol_category", dragScrub(false,), "Scrub Frames");
+    bind("stylus-pen--drag", "playcontrol_category", dragScrub(false, 1.0,), "Scrub Frames");
     bind("stylus-pen--push", "viewmode_category", beginScrub);
     bind("stylus-pen--release", "viewmode_category", releaseScrub);
     bind("stylus-eraser--push", "", popupMenu(,nil), "Popup Menu");
@@ -7218,7 +7289,8 @@ global bool debugGC = false;
     state.ddDropFiles.clear();
     state.ddProgressiveDrop = false;
 
-    addSources(myFiles, "drop");
+    let tag = if state.ddNoSequence then "drop-no-sequence" else "drop";
+    addSources(myFiles, tag);
 }
 
 
@@ -7332,6 +7404,7 @@ global bool debugGC = false;
 
     s.ddDropFiles = string[]();
     s.ddProgressiveDrop = false;
+    s.ddNoSequence = false;
 
     s.quitConfirmMessages = (string,string)[]();
     s.savedInOut = int[]();

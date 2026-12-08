@@ -47,6 +47,11 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2023")
     ENDIF()
   ENDIF()
 
+  # Cryptography https://cryptography.io/en/latest/changelog/
+  SET(RV_DEPS_CRYPTOGRAPHY_VERSION
+      "42.0.5"
+  )
+
   # Imath Can find the build version in OpenRV/_build/RV_DEPS_IMATH/install/lib/
   SET(RV_DEPS_IMATH_VERSION
       "3.1.12"
@@ -108,6 +113,11 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2023")
       "1_1"
   )
 
+  # Pydantic https://docs.pydantic.dev/latest/changelog/
+  SET(RV_DEPS_PYDANTIC_VERSION
+      "2.7.1"
+  )
+
   # PySide
   SET(RV_DEPS_PYSIDE_TARGET
       "RV_DEPS_PYSIDE2"
@@ -131,6 +141,14 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2023")
       "21b32503f31386b37f0c42172dfe5637"
   )
   # SET(RV_DEPS_PYTHON_VERSION "3.10.18") SET(RV_DEPS_PYTHON_DOWNLOAD_HASH "e381359208e2bd0485169656b50ff24c")
+
+  # oiio https://github.com/AcademySoftwareFoundation/OpenImageIO
+  SET(RV_DEPS_OIIO_VERSION
+      "2.5.19.1"
+  )
+  SET(RV_DEPS_OIIO_DOWNLOAD_HASH
+      "5af6de5a73c6d234eed8e2874a5aed62"
+  )
 
   # Qt
   SET(RV_DEPS_QT_VERSION

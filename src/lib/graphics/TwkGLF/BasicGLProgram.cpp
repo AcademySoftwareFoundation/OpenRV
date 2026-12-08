@@ -20,7 +20,14 @@ extern const char* SoftOldReplaceFrag_glsl;
 extern const char* ReplaceColoredVertex_glsl;
 extern const char* ReplaceVertex_glsl;
 extern const char* ReplaceFrag_glsl;
-extern const char* SoftReplaceFrag_glsl;
+
+// Stamp brush shaders embedded from OpenRV-annotation/assets/shaders/.
+// compat_gl21.glsl is prepended at program-build time
+extern const char* ap_compat_gl21;
+extern const char* ap_stamp_soft_procedural_vert;
+extern const char* ap_stamp_soft_procedural_frag;
+extern const char* ap_stamp_texture_vert;
+extern const char* ap_stamp_texture_frag;
 extern const char* EraseVertex_glsl;
 extern const char* EraseFrag_glsl;
 extern const char* SoftEraseFrag_glsl;
@@ -85,17 +92,39 @@ namespace TwkGLF
         }
     }
 
+    namespace
+    {
+        // Returns "#version 150\n" for GL3+, empty string for GL2.
+        // Must be called after a GL context is current.
+        const char* basicGLVersionHeader()
+        {
+            const char* glVersion = (const char*)glGetString(GL_VERSION);
+            if (glVersion && glVersion[0] >= '3')
+                return "#version 150\n";
+            return "";
+        }
+    } // namespace
+
     bool BasicGLProgram::compile()
     {
         GLuint v, f;
         m_programId = glCreateProgram();
         v = glCreateShader(GL_VERTEX_SHADER);
         f = glCreateShader(GL_FRAGMENT_SHADER);
-        const char* vcode = m_vertexCode.c_str();
-        glShaderSource(v, 1, &vcode, NULL);
+
+        // Skip injecting #version if the shader already provides one.
+        // ap_compat_gl21.glsl contains "#version 120"; injecting a second
+        // #version directive before it is rejected by strict drivers on
+        // Windows/Linux while Mac silently ignores it.
+        const bool vertOwnsVersion = m_vertexCode.find("#version") != std::string::npos;
+        const bool fragOwnsVersion = m_fragmentCode.find("#version") != std::string::npos;
+        const char* versionHeader = vertOwnsVersion ? "" : basicGLVersionHeader();
+        const char* fragVersionHeader = fragOwnsVersion ? "" : basicGLVersionHeader();
+        const char* vsrc[2] = {versionHeader, m_vertexCode.c_str()};
+        glShaderSource(v, 2, vsrc, NULL);
         glCompileShader(v);
-        const char* fcode = m_fragmentCode.c_str();
-        glShaderSource(f, 1, &fcode, NULL);
+        const char* fsrc[2] = {fragVersionHeader, m_fragmentCode.c_str()};
+        glShaderSource(f, 2, fsrc, NULL);
         glCompileShader(f);
 
         GLint status = GL_TRUE;
@@ -226,7 +255,14 @@ namespace TwkGLF
 
     const GLProgram* paintReplaceGLProgram() { return basicGLProgram(ReplaceVertex_glsl, ReplaceFrag_glsl); }
 
-    const GLProgram* softPaintReplaceGLProgram() { return basicGLProgram(ReplaceVertex_glsl, SoftReplaceFrag_glsl); }
+    const GLProgram* softPaintReplaceGLProgram()
+    {
+        static const GLProgram* prog = nullptr;
+        if (!prog)
+            prog = BasicGLProgram::select(std::string(ap_compat_gl21) + ap_stamp_soft_procedural_vert,
+                                          std::string(ap_compat_gl21) + ap_stamp_soft_procedural_frag);
+        return prog;
+    }
 
     const GLProgram* paintEraseGLProgram() { return basicGLProgram(EraseVertex_glsl, EraseFrag_glsl); }
 
@@ -245,5 +281,14 @@ namespace TwkGLF
     const GLProgram* softDirectionPaintGLProgram() { return basicGLProgram(DirectionPaintVertex_glsl, SoftDirectionPaintFrag_glsl); }
 
     const GLProgram* paintTessellateGLProgram() { return basicGLProgram(ReplaceColoredVertex_glsl, PaintColoredFrag_glsl); }
+
+    const GLProgram* texturePaintReplaceGLProgram()
+    {
+        static const GLProgram* prog = nullptr;
+        if (!prog)
+            prog = BasicGLProgram::select(std::string(ap_compat_gl21) + ap_stamp_texture_vert,
+                                          std::string(ap_compat_gl21) + ap_stamp_texture_frag);
+        return prog;
+    }
 
 } // namespace TwkGLF
