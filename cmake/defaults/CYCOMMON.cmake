@@ -6,17 +6,31 @@ SET(RV_DEPS_AJA_DOWNLOAD_HASH
     "dba447ddd1b0ee84cee8441c0adba06a"
 )
 
-# atomic_ops https://github.com/ivmai/libatomic_ops
+# atomic_ops https://github.com/bdwgc/libatomic_ops
 SET(RV_DEPS_ATOMIC_OPS_VERSION
-    "7.7.0"
+    "7.10.0"
 )
 SET(RV_DEPS_ATOMIC_OPS_DOWNLOAD_HASH
-    "cc7fad1e71b3064abe1ea821ae9a9a6e"
+    "35e417e4e49cd97976ef14c50e06db9b"
 )
 
 # libdeflate https://github.com/ebiggers/libdeflate
 SET(RV_DEPS_LIBDEFLATE_VERSION
     "1.25"
+)
+
+# breakpad https://github.com/google/breakpad
+SET(RV_DEPS_BREAKPAD_VERSION
+    "v2024.02.16"
+)
+SET(RV_DEPS_BREAKPAD_DOWNLOAD_HASH
+    "ae8c55b23c157771922b5ddca3803055"
+)
+
+# crashpad https://github.com/getsentry/crashpad (getsentry fork, native CMake). Pinned by commit since the repo has no versioned releases; mini_chromium is a
+# git submodule so this is cloned via GIT_REPOSITORY (no download hash needed).
+SET(RV_DEPS_CRASHPAD_GIT_TAG
+    "38617eb5a0799acade5dc4312f206e0e43642566"
 )
 
 # dav1d https://github.com/videolan/dav1d
@@ -149,6 +163,21 @@ SET(RV_DEPS_GLEW_VERSION_LIB
     "2.3.1"
 )
 
+# vulkan https://github.com/KhronosGroup/Vulkan-Headers + https://github.com/KhronosGroup/Vulkan-Loader
+SET(RV_DEPS_VULKAN_VERSION
+    "1.4.350.0"
+)
+SET(RV_DEPS_VULKAN_HEADERS_DOWNLOAD_HASH
+    "74d68465ca2ef442397dc159edaa3b9c"
+)
+SET(RV_DEPS_VULKAN_LOADER_DOWNLOAD_HASH
+    "6ec91c673b48bbdffc923cce9d6a1a85"
+)
+# libvulkan.so SONAME major (libvulkan.so.1)
+SET(RV_DEPS_VULKAN_VERSION_LIB
+    "1"
+)
+
 # imgui https://github.com/pthom/imgui
 #
 # Note this also depends on the following repositories: https://github.com/pthom/implot.git https://github.com/dpaulat/imgui-backend-qt.git
@@ -180,6 +209,14 @@ SET(RV_DEPS_JPEGTURBO_DOWNLOAD_HASH
 )
 SET(RV_DEPS_JPEGTURBO_VERSION_LIB
     "62.3.0"
+)
+
+# nlohmann_json https://github.com/nlohmann/json
+SET(RV_DEPS_NLOHMANN_JSON_VERSION
+    "3.12.0"
+)
+SET(RV_DEPS_NLOHMANN_JSON_DOWNLOAD_HASH
+    "e155202b2a589137f6804724bd182f12"
 )
 
 # oiio https://github.com/AcademySoftwareFoundation/OpenImageIO
@@ -216,7 +253,7 @@ SET(RV_DEPS_PCRE2_VERSION
     "10.47"
 )
 SET(RV_DEPS_PCRE2_DOWNLOAD_HASH
-    "9a77e2cdc4410addf9a77363a89fe858"
+    "b55ec5acca85ffddc7d81c23f22bf176"
 )
 
 # png https://github.com/glennrp/libpng
