@@ -12,6 +12,8 @@
 #include <tiffvers.h>
 #include <cstdlib>
 #include <cstdint>
+#include <utility>
+#include <vector>
 #include <TwkFB/Exception.h>
 #include <TwkMath/Mat44.h>
 #include <TwkMath/Iostream.h>
@@ -276,7 +278,8 @@ namespace TwkFB
         //  Read EXIF tags if present
         //
 
-        uint32_t exif_offset = 0;
+        // libtiff returns the EXIF IFD offset as a 64-bit toff_t
+        toff_t exif_offset = 0;
 
         if (TIFFGetField(tif, TIFFTAG_EXIFIFD, &exif_offset))
         {
@@ -332,11 +335,38 @@ namespace TwkFB
         //  Now the rest of the tags
         //
 
-        for (int fi = 0, nfi = TIFFGetTagListCount(tif); fi < nfi; fi++)
+        //  TIFFGetTagListCount/Entry only list the custom tags of the current
+        //  directory. Built-in tags are stored separately, so the ones worth
+        //  reporting are asked for explicitly. They all hold a single value.
+        //
+
+        static const uint32_t builtinTags[] = {
+            TIFFTAG_SUBFILETYPE,      TIFFTAG_THRESHHOLDING,  TIFFTAG_FILLORDER,      TIFFTAG_ORIENTATION,
+            TIFFTAG_ROWSPERSTRIP,     TIFFTAG_MINSAMPLEVALUE, TIFFTAG_MAXSAMPLEVALUE, TIFFTAG_XPOSITION,
+            TIFFTAG_YPOSITION,        TIFFTAG_TILEWIDTH,      TIFFTAG_TILELENGTH,     TIFFTAG_NUMBEROFINKS,
+            TIFFTAG_YCBCRPOSITIONING, TIFFTAG_IMAGEDEPTH,     TIFFTAG_TILEDEPTH,      TIFFTAG_PREDICTOR};
+
+        vector<pair<uint32_t, bool>> tags; // tag, is built-in
+        for (uint32_t tag : builtinTags)
+            tags.emplace_back(tag, true);
+        for (int i = 0, n = TIFFGetTagListCount(tif); i < n; i++)
+            tags.emplace_back(TIFFGetTagListEntry(tif, i), false);
+
+        for (const auto& [tag, builtin] : tags)
         {
-            uint32_t tag = TIFFGetTagListEntry(tif, fi);
-            const TIFFField* fip = TIFFFieldWithTag(tif, tag);
+            const TIFFField* fip = TIFFFindField(tif, tag, TIFF_ANY);
             if (!fip)
+                continue;
+
+            //
+            //  TIFFGetField writes a count and a pointer for tags with several
+            //  values, and those can't be read into a single variable below.
+            //  Only read custom tags that hold one value, plus strings and
+            //  RichTIFFIPTC, which are handled separately.
+            //
+
+            const bool singleValue = builtin || (!TIFFFieldPassCount(fip) && TIFFFieldReadCount(fip) == 1);
+            if (!singleValue && TIFFFieldDataType(fip) != TIFF_ASCII && TIFFFieldTag(fip) != TIFFTAG_RICHTIFFIPTC)
                 continue;
 
             if (TIFFFieldTag(fip) != TIFFTAG_ICCPROFILE && // exclude tags we handle seperately
@@ -375,6 +405,7 @@ namespace TwkFB
                 unsigned char ch;
                 char* text;
                 float f;
+                double d;
                 float* fp;
                 unsigned int ui;
                 unsigned short us;
@@ -415,7 +446,7 @@ namespace TwkFB
                     break;
 
                 case TIFF_SHORT:
-                    if (TIFFGetField(tif, TIFFFieldTag(fip), &us))
+                    if (TIFFFieldSetGetSize(fip) == sizeof(us) && TIFFGetField(tif, TIFFFieldTag(fip), &us))
                     {
                         img.attribute<int>(aname) = us;
                     }
@@ -432,7 +463,7 @@ namespace TwkFB
                             img.attribute<string>(aname) = "";
                         }
                     }
-                    else if (TIFFGetField(tif, TIFFFieldTag(fip), &ui))
+                    else if (TIFFFieldSetGetSize(fip) == sizeof(ui) && TIFFGetField(tif, TIFFFieldTag(fip), &ui))
                     {
                         img.attribute<int>(aname) = ui;
                     }
@@ -441,9 +472,17 @@ namespace TwkFB
                 case TIFF_RATIONAL:
                 case TIFF_SRATIONAL:
                 case TIFF_FLOAT:
-                    if (TIFFGetField(tif, TIFFFieldTag(fip), &f))
+                case TIFF_DOUBLE:
+                    // libtiff stores some rationals as float and others as double
+                    if (TIFFFieldSetGetSize(fip) == sizeof(f))
                     {
-                        img.attribute<float>(aname) = f;
+                        if (TIFFGetField(tif, TIFFFieldTag(fip), &f))
+                            img.attribute<float>(aname) = f;
+                    }
+                    else if (TIFFFieldSetGetSize(fip) == sizeof(d))
+                    {
+                        if (TIFFGetField(tif, TIFFFieldTag(fip), &d))
+                            img.attribute<float>(aname) = float(d);
                     }
                     break;
 
