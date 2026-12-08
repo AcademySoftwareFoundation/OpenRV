@@ -38,6 +38,7 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QFileDialog>
 #include <TwkQtCoreUtil/QtConvert.h>
+#include <RvApp/Options.h>
 #include <RvApp/RvSession.h>
 #include <TwkApp/Bundle.h>
 #include <TwkApp/VideoDevice.h>
@@ -78,10 +79,12 @@ namespace Rv
     static const char* CompositeRenderer = "Composite";
     static const char* DirectRenderer = "Direct";
     static const char* AppleRenderer = "Apple Composite";
-    static const char* Area = "area";
-    static const char* Cubic = "cubic";
-    static const char* Linear = "linear";
-    static const char* Nearest = "nearest";
+    // Constexpr pointers: Apple clang -O3 on x86_64 with Qt 6.8 otherwise emits
+    // undefined references to these internal symbols and RV fails to link.
+    static constexpr const char* kArea = "area";
+    static constexpr const char* kCubic = "cubic";
+    static constexpr const char* kLinear = "linear";
+    static constexpr const char* kNearest = "nearest";
     static const char* StereoAnaglyph = "anaglyph";
     static const char* StereoLumAnaglyph = "lumanaglyph";
     static const char* StereoPair = "pair";
@@ -127,6 +130,9 @@ namespace Rv
         connect(m_ui.exrAutoThreadsToggle, SIGNAL(stateChanged(int)), this, SLOT(exrAutoThreads(int)));
         connect(m_ui.exrNumThreadsEdit, SIGNAL(textChanged(const QString&)), this, SLOT(exrThreadNumChanged(const QString&)));
         setWindowTitle(UI_APPLICATION_NAME " Preferences");
+
+        // Auxiliary window: never keeps RV alive.
+        setAttribute(Qt::WA_QuitOnClose, false);
 
 #ifndef PLATFORM_DARWIN
         m_ui.appleClientStorageToggle->setEnabled(false);
@@ -938,21 +944,33 @@ namespace Rv
 
         s = settings.value("resampleMethod", QString(opts.resampleMethod)).toString();
 
-        if (s == Area)
-            opts.resampleMethod = (char*)Area;
-        else if (s == Linear)
-            opts.resampleMethod = (char*)Linear;
-        else if (s == Cubic)
-            opts.resampleMethod = (char*)Cubic;
-        else if (s == Nearest)
-            opts.resampleMethod = (char*)Nearest;
+        if (s == kArea)
+        {
+            opts.resampleMethod = const_cast<char*>(kArea);
+        }
+        else if (s == kLinear)
+        {
+            opts.resampleMethod = const_cast<char*>(kLinear);
+        }
+        else if (s == kCubic)
+        {
+            opts.resampleMethod = const_cast<char*>(kCubic);
+        }
+        else if (s == kNearest)
+        {
+            opts.resampleMethod = const_cast<char*>(kNearest);
+        }
 
         s = settings.value("imageFilter", opts.imageFilter).toString();
 
-        if (s == Linear)
+        if (s == kLinear)
+        {
             opts.imageFilter = GL_LINEAR;
-        else if (s == Nearest)
+        }
+        else if (s == kNearest)
+        {
             opts.imageFilter = GL_NEAREST;
+        }
 
         s = settings.value("backgroundPattern", (opts.bgpattern ? opts.bgpattern : "black")).toString();
 
@@ -1269,22 +1287,22 @@ namespace Rv
 
         settings.setValue("maxBitDepth", n);
 
-        char* method = 0;
+        const char* method = nullptr;
 
         switch (m_ui.resampleMethodCombo->currentIndex())
         {
         default:
         case 0:
-            method = (char*)Area;
+            method = kArea;
             break;
         case 1:
-            method = (char*)Cubic;
+            method = kCubic;
             break;
         case 2:
-            method = (char*)Linear;
+            method = kLinear;
             break;
         case 3:
-            method = (char*)Nearest;
+            method = kNearest;
             break;
         }
 
@@ -1294,10 +1312,10 @@ namespace Rv
         {
         default:
         case 0:
-            method = (char*)Linear;
+            method = kLinear;
             break;
         case 1:
-            method = (char*)Nearest;
+            method = kNearest;
             break;
         }
 
@@ -1870,7 +1888,7 @@ namespace Rv
     {
         if (m_ui.exrNumThreadsEdit->text() == "0")
         {
-            Imf::setGlobalThreadCount(TwkUtil::SystemInfo::numCPUs() > 1 ? (TwkUtil::SystemInfo::numCPUs() - 1) : 1);
+            Imf::setGlobalThreadCount(Rv::automaticExrThreadCount());
         }
         else
         {
@@ -1885,7 +1903,7 @@ namespace Rv
             m_ui.exrNumThreadsEdit->setText("0");
             m_ui.exrNumThreadsEdit->setEnabled(false);
             m_ui.exrThreadsLabel->setEnabled(false);
-            Imf::setGlobalThreadCount(TwkUtil::SystemInfo::numCPUs() > 1 ? (TwkUtil::SystemInfo::numCPUs() - 1) : 1);
+            Imf::setGlobalThreadCount(Rv::automaticExrThreadCount());
         }
         else
         {
@@ -2970,13 +2988,8 @@ namespace Rv
         if (p.version != "")
             str << "<tr><td align=right> <b>Version</b> </td><td> " << p.version.toUtf8().data() << " </td></tr>";
 
-        if (p.requires != "")
-        str << "<tr><td align=right> <b>Requires</b> </td><td> "
-            << p.
-                   requires
-            .toUtf8()
-            .data()
-            << " </td></tr>";
+        if (p.requiresList != "")
+            str << "<tr><td align=right> <b>Requires</b> </td><td> " << p.requiresList.toUtf8().data() << " </td></tr>";
 
         if (p.rvversion != "")
             str << "<tr><td align=right> <b>RV Version</b> </td><td> " << p.rvversion.toUtf8().data() << " </td></tr>";
@@ -3000,20 +3013,13 @@ namespace Rv
         {
             str << "<li>" << p.modes[q].file.toUtf8().data() << "</li>\n";
 
-            if (p.modes[q].requires.size())
+            if (p.modes[q].requiresList.size())
             {
                 str << "\nRequires<ul>";
 
-                for (int i = 0; i < p.modes[q].requires.size(); i++)
+                for (int i = 0; i < p.modes[q].requiresList.size(); i++)
                 {
-                    str << "<li>"
-                        << p.modes[q]
-                               .
-                               requires[
-                                       i]
-                               .toUtf8()
-                               .data()
-                        << "</li>\n";
+                    str << "<li>" << p.modes[q].requiresList[i].toUtf8().data() << "</li>\n";
                 }
 
                 str << "</ul>\n";
