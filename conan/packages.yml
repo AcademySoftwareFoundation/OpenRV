@@ -145,7 +145,7 @@ deps:
   - name: openssl
     # Used to override the openssl version pulled in transitively by ffmpeg.
     # Not used directly by OpenRV at runtime.
-    version: "3.6.2"
+    version: "3.5.10"
     channel: vfx2025
     cci_folder: "3.x.x"
     options:
