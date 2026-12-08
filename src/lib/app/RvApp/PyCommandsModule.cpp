@@ -88,7 +88,7 @@ namespace Rv
             return NULL;
         }
 
-        return Py_None;
+        Py_RETURN_NONE;
     }
 
     namespace
