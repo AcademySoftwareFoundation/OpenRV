@@ -28,12 +28,25 @@
 #include <QString>
 #include <QFont>
 #include <QFontDatabase>
-#include <QFontMetricsF>
+#include <QAbstractTextDocumentLayout>
+#include <QColor>
 #include <QImage>
 #include <QPainter>
+#include <QPalette>
+#include <QPointF>
+#include <QRectF>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextLayout>
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <mutex>
+#include <optional>
+#include <utility>
+#include <vector>
 
 // Shader source strings embedded at compile time via quote_file() in
 // IPCore/CMakeLists.txt.  Defined at global scope by the generated .cpp files.
@@ -857,6 +870,98 @@ namespace IPCore
                 return family;
             }
 
+            // Lays out plain text with the annotation font and no margin, so the first line's top-left corner is at (0, 0).
+            // A positive wrapWidthPixels wraps the text at that width, breaking long words.
+            void setUpTextDocument(QTextDocument& document, const QFont& font, const QString& text, QPaintDevice* paintDevice,
+                                   float wrapWidthPixels)
+            {
+                document.documentLayout()->setPaintDevice(paintDevice);
+                document.setDocumentMargin(0);
+                document.setDefaultFont(font);
+                if (wrapWidthPixels > 0)
+                {
+                    document.setTextWidth(wrapWidthPixels);
+                }
+                document.setPlainText(text);
+            }
+
+            // Styles the runs that fall inside the document text over its default font; other runs are skipped.
+            void applyTextRuns(QTextDocument& document, const std::vector<PaintIPNode::TextRun>& runs)
+            {
+                const int textLength = document.characterCount() - 1;
+                QTextCursor cursor(&document);
+                for (const PaintIPNode::TextRun& run : runs)
+                {
+                    if (run.start < 0 || run.length <= 0 || run.start + run.length > textLength)
+                    {
+                        continue;
+                    }
+                    cursor.setPosition(run.start);
+                    cursor.setPosition(run.start + run.length, QTextCursor::KeepAnchor);
+                    QTextCharFormat format;
+                    format.setFontWeight((run.flags & PaintIPNode::TextRunFlags::kBold) != 0 ? QFont::Bold : QFont::Normal);
+                    format.setFontItalic((run.flags & PaintIPNode::TextRunFlags::kItalic) != 0);
+                    format.setFontUnderline((run.flags & PaintIPNode::TextRunFlags::kUnderline) != 0);
+                    cursor.mergeCharFormat(format);
+                }
+            }
+
+            // Caret rectangle in document pixels, or nullopt outside the text.
+            // Drawn by hand because QTextLayout::drawCursor inverts the destination, which leaves a
+            // transparent texture unchanged.
+            std::optional<QRectF> caretRect(const QTextDocument& document, int position, qreal caretWidth)
+            {
+                const QTextBlock block = document.findBlock(position);
+                if (!block.isValid())
+                {
+                    return std::nullopt;
+                }
+
+                const int positionInBlock = position - block.position();
+                const QTextLine line = block.layout()->lineForTextPosition(positionInBlock);
+                if (!line.isValid())
+                {
+                    return std::nullopt;
+                }
+
+                const QPointF blockOrigin = document.documentLayout()->blockBoundingRect(block).topLeft();
+                return QRectF(blockOrigin.x() + line.cursorToX(positionInBlock), blockOrigin.y() + line.y(), caretWidth, line.height());
+            }
+
+            struct TextEditingState
+            {
+                std::optional<int> caret;
+                std::optional<std::pair<int, int>> selection;
+            };
+
+            // The caret is hidden while text is selected.
+            TextEditingState editingState(const PaintIPNode::LocalText* localText)
+            {
+                if (localText == nullptr)
+                {
+                    return {};
+                }
+                return {localText->selection ? std::nullopt : localText->caret, localText->selection};
+            }
+
+            // Text color, plus the selected range highlighted with the system selection color.
+            QAbstractTextDocumentLayout::PaintContext textPaintContext(QTextDocument& document, const QColor& textColor,
+                                                                       std::optional<std::pair<int, int>> selection)
+            {
+                QAbstractTextDocumentLayout::PaintContext paintContext;
+                paintContext.palette.setColor(QPalette::Text, textColor);
+                if (selection)
+                {
+                    QTextCursor cursor(&document);
+                    cursor.setPosition(selection->first);
+                    cursor.setPosition(selection->second, QTextCursor::KeepAnchor);
+                    QTextCharFormat format;
+                    format.setBackground(QGuiApplication::palette().color(QPalette::Highlight));
+                    paintContext.selections.append({cursor, format});
+                }
+                return paintContext;
+            }
+
         } // namespace
 
         void Text::execute(CommandContext& context) const
@@ -876,6 +981,7 @@ namespace IPCore
             const std::string& effectiveFontWeight = localText ? localText->fontWeight : PaintIPNode::FontWeight::Normal;
             const std::string& effectiveFontStyle = localText ? localText->fontStyle : PaintIPNode::FontStyle::Normal;
             const std::string& effectiveTextDecor = localText ? localText->textDecoration : PaintIPNode::TextDecoration::None;
+            const auto [caret, selection] = editingState(localText);
 
             {
                 const GLFBO* currentFBO = context.currentRender;
@@ -930,26 +1036,35 @@ namespace IPCore
                 qfont.setKerning(false);
                 qfont.setHintingPreference(QFont::PreferVerticalHinting);
 
-                // ── Measure text ──────────────────────────────────────────────
+                // ── Lay out text ──────────────────────────────────────────────
+                // An empty text box still draws its caret.
                 const QString qtext = QString::fromStdString(text);
-                if (qtext.isEmpty())
-                    return;
-                QImage refImg(1, 1, QImage::Format_ARGB32_Premultiplied);
-                QFontMetricsF fm(qfont, &refImg);
-                // For multi-line text, measure each line separately: take the
-                // max advance width and accumulate lineSpacing() per line so
-                // the image is tall enough for all lines.
-                const auto lines = qtext.split('\n');
-                float maxLineWidth = 0.0f;
-                for (const auto& line : lines)
+                if (qtext.isEmpty() && !caret)
                 {
-                    const float lw = line.isEmpty() ? 0.0f : static_cast<float>(fm.horizontalAdvance(line));
-                    if (lw > maxLineWidth)
-                        maxLineWidth = lw;
+                    return;
                 }
-                const int lineCount = std::max(1, static_cast<int>(lines.size()));
-                const int imgW = static_cast<int>(std::ceil(maxLineWidth)) + 4;
-                const int imgH = static_cast<int>(std::ceil(fm.lineSpacing() * lineCount)) + 4;
+                QImage refImg(1, 1, QImage::Format_ARGB32_Premultiplied);
+                QTextDocument document;
+                const float wrapWidthPixels = localText != nullptr ? localText->wrapWidth * fbH : 0.0f;
+                setUpTextDocument(document, qfont, qtext, &refImg, wrapWidthPixels);
+                if (localText != nullptr)
+                {
+                    applyTextRuns(document, localText->runs);
+                }
+
+                // idealWidth() includes italic overhang past the last advance, so
+                // slanted glyphs are not clipped at the right edge of the image.
+                constexpr int kImagePaddingPixels = 4;
+                // 1pt wide, rounded to whole pixels because fillRect is not antialiased
+                const qreal caretWidth = std::max<qreal>(1.0, std::round(context.devicePixelRatio));
+                const std::optional<QRectF> caretArea = caret.has_value() ? caretRect(document, *caret, caretWidth) : std::nullopt;
+                qreal contentWidth = document.idealWidth();
+                if (caretArea.has_value())
+                {
+                    contentWidth = std::max(contentWidth, caretArea->right());
+                }
+                const int imgW = static_cast<int>(std::ceil(contentWidth)) + kImagePaddingPixels;
+                const int imgH = static_cast<int>(std::ceil(document.documentLayout()->documentSize().height())) + kImagePaddingPixels;
 
                 if (imgW <= 0 || imgH <= 0)
                     return;
@@ -959,13 +1074,17 @@ namespace IPCore
                 img.fill(Qt::transparent);
                 {
                     QPainter painter(&img);
-                    painter.setFont(qfont);
-                    auto toQColorComponent = [](float v) { return static_cast<int>(std::max(0.0f, std::min(1.0f, v)) * 255); };
-                    painter.setPen(QColor(toQColorComponent(textColor.x), toQColorComponent(textColor.y), toQColorComponent(textColor.z),
-                                          toQColorComponent(textColor.w)));
                     painter.setRenderHint(QPainter::TextAntialiasing, true);
-                    // Draw at baseline. AlignLeft|AlignVCenter within the padded rect.
-                    painter.drawText(QRectF(0, 0, imgW, imgH), Qt::AlignLeft | Qt::AlignTop, qtext);
+                    constexpr int kMaxColorComponent = 255;
+                    auto toQColorComponent = [](float value)
+                    { return static_cast<int>(std::max(0.0f, std::min(1.0f, value)) * kMaxColorComponent); };
+                    const QColor qtextColor(toQColorComponent(textColor.x), toQColorComponent(textColor.y), toQColorComponent(textColor.z),
+                                            toQColorComponent(textColor.w));
+                    document.documentLayout()->draw(&painter, textPaintContext(document, qtextColor, selection));
+                    if (caretArea)
+                    {
+                        painter.fillRect(*caretArea, qtextColor);
+                    }
                 }
 
                 // ── Upload as GL texture (OpenGL 2.1 compatible) ───────────────
@@ -1016,7 +1135,8 @@ namespace IPCore
                 // appended -- already-typed lines hold their position and new
                 // lines extend the block downward, instead of the whole block
                 // (and every existing line) sliding upward off pos as it grows.
-                const float qyTop = pos.y + ((fbH > 0) ? static_cast<float>(fm.ascent()) / fbH : 0.001f);
+                const float firstLineAscent = static_cast<float>(document.firstBlock().layout()->lineAt(0).ascent());
+                const float qyTop = pos.y + ((fbH > 0) ? firstLineAscent / fbH : 0.001f);
                 const float qy = qyTop - th;
 
                 // Vertices: (x,y, u,v) quads — position + texcoord
@@ -1556,6 +1676,8 @@ namespace IPCore
 
                 CommandContext commandContext(proj, model, fbo, textureFBO, currentFBO, context.glState, context.hasStencil,
                                               context.stencilBox, root->width, root->height);
+
+                commandContext.devicePixelRatio = context.devicePixelRatio;
 
                 //
                 // to speed up the rendering, we execute all consecutive text
