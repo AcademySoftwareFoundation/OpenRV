@@ -28,6 +28,8 @@ SET(_target
 )
 
 SET(_sources
+    BrushCatalogue.cpp
+    BrushTextureManager.cpp
     Session.cpp
     Exception.cpp
     IPNode.cpp
@@ -155,6 +157,7 @@ SET(_shaders
     ReverseDifference2
     ReverseDifference3
     ReverseDifference4
+    Dissolve2
     InlineDissolve2
     ColorCDL_SAT_noClamp
     ColorPremultLight
@@ -193,6 +196,30 @@ SET(_shaders
 # Create shaders and add them to sources
 QUOTE_FILES(_cooked_shaders INPUT_LIST ${_shaders} SUFFIX "glsl")
 LIST(APPEND _sources ${_cooked_shaders})
+
+# Embed SDF shape shaders directly into the binary. quote_file uses ADD_CUSTOM_COMMAND so the generated .cpp is rebuilt automatically whenever a shader source
+# file changes. Shaders are sourced from the OpenRV-annotation submodule so we share the same SDF shaders across all annotation-enabled apps.
+SET(_sdf_shader_dir
+    "../../geometry/twkpaint-src/assets/shaders"
+)
+QUOTE_FILE(_sdf_compat INPUT_FILENAME ${_sdf_shader_dir}/compat_gl21.glsl CPP_SYMBOL shape_compat_gl21)
+QUOTE_FILE(_sdf_common INPUT_FILENAME ${_sdf_shader_dir}/shape_common.glsl CPP_SYMBOL shape_common)
+QUOTE_FILE(_sdf_quadvert INPUT_FILENAME ${_sdf_shader_dir}/shape_quad.vert CPP_SYMBOL shape_quad_vert)
+QUOTE_FILE(_sdf_arrow INPUT_FILENAME ${_sdf_shader_dir}/arrow.frag CPP_SYMBOL shape_arrow_frag)
+QUOTE_FILE(_sdf_ellipse INPUT_FILENAME ${_sdf_shader_dir}/ellipse.frag CPP_SYMBOL shape_ellipse_frag)
+QUOTE_FILE(_sdf_rect INPUT_FILENAME ${_sdf_shader_dir}/rectangle.frag CPP_SYMBOL shape_rectangle_frag)
+QUOTE_FILE(_sdf_line INPUT_FILENAME ${_sdf_shader_dir}/line.frag CPP_SYMBOL shape_line_frag)
+LIST(
+  APPEND
+  _sources
+  ${_sdf_compat}
+  ${_sdf_common}
+  ${_sdf_quadvert}
+  ${_sdf_arrow}
+  ${_sdf_ellipse}
+  ${_sdf_rect}
+  ${_sdf_line}
+)
 
 # Create CL Kernels
 SET(_cl_kernels
@@ -255,6 +282,9 @@ TARGET_LINK_LIBRARIES(
           Boost::filesystem
           ${CMAKE_DL_LIBS}
           IPBaseNodes
+          PNG::PNG
+          Qt::Core
+          nlohmann_json::nlohmann_json
 )
 
 IF(RV_TARGET_WINDOWS)
@@ -277,3 +307,22 @@ ELSE()
 ENDIF()
 
 RV_STAGE(TYPE "LIBRARY" TARGET ${_target})
+
+# Stage brush tip assets from the OpenRV-annotation submodule so that BrushTextureManager can find them at runtime. On macOS, place them under
+# Contents/Resources so codesign can seal the bundle (files at RV.app/ root outside Contents trigger "unsealed contents present in the bundle root").
+SET(_brush_assets_src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../geometry/twkpaint-src/assets/brushes
+)
+IF(RV_TARGET_DARWIN)
+  SET(_brush_stage_dir
+      ${RV_STAGE_RESOURCES_DIR}/assets/brushes
+  )
+ELSE()
+  SET(_brush_stage_dir
+      ${RV_STAGE_ROOT_DIR}/assets/brushes
+  )
+ENDIF()
+FILE(
+  COPY ${_brush_assets_src}/
+  DESTINATION ${_brush_stage_dir}
+)

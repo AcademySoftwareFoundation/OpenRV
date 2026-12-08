@@ -81,7 +81,7 @@ namespace TwkMovie
         , m_session(0)
         , m_audioChannels(TwkAudio::layoutChannels(TwkAudio::Stereo_2))
         , m_audioRate(TWEAK_AUDIO_DEFAULT_SAMPLE_RATE)
-        , m_audioPacketSize(512)
+        , m_audioPacketSize(TWEAK_AUDIO_DEFAULT_PACKET_SIZE)
         , m_audioInit(true)
         , m_thread(pthread_self())
     {
@@ -152,6 +152,13 @@ namespace TwkMovie
 
         m_session->makeActive();
         m_session->postInitialize();
+
+        //
+        //  No display groups are involved here either, so keep evaluating the
+        //  command line expressions at the same point postInitialize() used to.
+        //
+
+        m_session->evalCommandLineScripts();
 
         TwkMath::Vec2i size = m_session->maxSize();
         m_session->setRendererType("Composite");
