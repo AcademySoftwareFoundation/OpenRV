@@ -14,8 +14,8 @@ Imath               : 3.2.2
 NumPy               : 2.3.0
 OCIO                : 2.5.0
 OpenEXR             : 3.4.3
-OpenSSL             : 3.6.0
-Python              : 3.13.9
+OpenSSL             : 3.5.10
+Python              : 3.13.18
 Qt                  : 6.8.3 ** RV Still on 6.5.3 pending work
 Xcode               : See XCode section
 
@@ -27,8 +27,8 @@ Imath               : 3.1.12
 NumPy               : 1.26.4
 OCIO                : 2.4.2
 OpenEXR             : 3.3.6
-OpenSSL             : 3.4.0
-Python              : 3.11.14
+OpenSSL             : 3.5.10
+Python              : 3.11.18
 Qt                  : 6.5.3
 Xcode               : See XCode section
 
@@ -41,7 +41,7 @@ NumPy               : 1.24.4
 OCIO                : 2.3.2
 OpenEXR             : 3.2.5
 OpenSSL             : 3.4.0
-Python              : 3.11.14
+Python              : 3.11.18
 Qt                  : 6.5.3
 Xcode               : See XCode section
 
@@ -95,7 +95,12 @@ From macOS System Settings > Privacy & Security > App Management, allow Terminal
 
 ## Install Xcode
 
-**Heads Up:** Xcode 26 isn't supported yet because it needs the fix for [QTBUG-137687](https://bugreports.qt.io/browse/QTBUG-137687). This fix is available in Qt 6.5.10, but there isn't a PySide6 version that matches this Qt version as of now. In the meantime, you can use Xcode 16.4 on the latest macOS Tahoe 26 to build Open RV.
+**Heads Up:**
+If you are using >= Xcode 26 you will need to patch Qt 6.5.3 and 6.8.3 to implement the fix for [QTBUG-137687](https://bugreports.qt.io/browse/QTBUG-137687).
+
+This patch is run during the sourcing of rvcmds.sh.  You can also run it directly via `sh apply_qt_fix.sh`
+
+Alternately you can use Xcode 16.4 on the latest macOS Tahoe 26 to build Open RV.
 
 From the App Store, download Xcode 16.4. Make sure that it is the source of the active developer directory.
 
