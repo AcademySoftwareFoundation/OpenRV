@@ -8,6 +8,7 @@ Usage:
     python3 conan/scripts/validate_packages_yml.py
 """
 
+import re
 import sys
 
 import yaml
@@ -15,7 +16,7 @@ import yaml
 from _common import PACKAGES_YML
 
 REQUIRED = {"name": str, "version": str, "channel": str, "cci_folder": str}
-OPTIONAL = {"options": dict, "windows_only": bool, "source_url": str, "source_sha256": str}
+OPTIONAL = {"options": dict, "windows_only": bool, "source_url": str, "source_sha256": str, "cci_ref": str}
 VALID_CHANNELS = {"common", "vfx2025"}
 ALL_KNOWN_FIELDS = set(REQUIRED) | set(OPTIONAL)
 
@@ -59,6 +60,11 @@ def validate(pkgs) -> list[str]:
         has_sha = "source_sha256" in dep
         if has_url != has_sha:
             errors.append(f"{label}: source_url and source_sha256 must both be set or both absent")
+
+        # GitHub only serves an unadvertised commit by its full SHA.
+        cci_ref = dep.get("cci_ref")
+        if isinstance(cci_ref, str) and not re.fullmatch(r"[0-9a-f]{40}", cci_ref):
+            errors.append(f"{label}: cci_ref must be a full 40-character commit SHA, got '{cci_ref}'")
 
         for k in dep.get("options") or {}:
             if ":" not in k:
