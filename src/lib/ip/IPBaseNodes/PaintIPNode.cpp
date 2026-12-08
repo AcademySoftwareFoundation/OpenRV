@@ -11,8 +11,10 @@
 #include <IPCore/IPGraph.h>
 #include <TwkGLF/GL.h>
 #include <TwkGLText/TwkGLText.h>
+#include <TwkMath/Iostream.h>
 #include <exception>
 #include <optional>
+#include <ostream>
 #include <mutex>
 #include <optional>
 #include <stl_ext/string_algo.h>
@@ -506,16 +508,26 @@ namespace IPCore
         p.built = false;
     }
 
-    void PaintIPNode::LocalText::hash(std::ostream& o) const
+    void PaintIPNode::LocalCommand::hashGhostState(std::ostream& ostream) const
     {
-        Paint::Text::hash(o);
+        ostream << "g" << ghostOn;
+        if (ghostOn)
+        {
+            ostream << ghostColor;
+        }
+    }
+
+    void PaintIPNode::LocalText::hash(std::ostream& ostream) const
+    {
+        LocalPaintCommand<Paint::Text>::hash(ostream);
         const auto [selectionStart, selectionEnd] = selection.value_or(std::pair{-1, -1});
-        o << fontFamily << fontSize << fontWeight << fontStyle << textDecoration << caret.value_or(-1) << selectionStart << selectionEnd;
+        ostream << fontFamily << fontSize << fontWeight << fontStyle << textDecoration << caret.value_or(-1) << selectionStart
+                << selectionEnd;
         for (const TextRun& run : runs)
         {
-            o << ';' << run.start << ',' << run.length << ',' << run.flags;
+            ostream << ';' << run.start << ',' << run.length << ',' << run.flags;
         }
-        o << ';' << wrapWidth;
+        ostream << ';' << wrapWidth;
     }
 
     void PaintIPNode::compileTextComponent(Component* c)
