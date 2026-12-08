@@ -16,11 +16,13 @@ inputs:
     required: true
   extra_repo:
     required: true
-  qt5_modules:
-    required: true
-  rocky_qt5_archives:
+  qt-arch:
     required: false
-    default: 'icu qt3d qtbase qtconnectivity qtdeclarative qtgraphicaleffects qtimageformats qtlocation qtmultimedia qtquickcontrols qtquickcontrols2 qtremoteobjects qtscxml qtsensors qtsvg qttools qttranslations qtwayland qtwebchannel qtwebsockets qtwebview qtx11extras qtxmlpatterns'
+    default: 'gcc_64'
+  gcc-toolset:
+    description: 'gcc-toolset major version to use (e.g. 14). Empty uses gcc-toolset-11 on Rocky 8 and the system GCC on Rocky 9.'
+    required: false
+    default: ''
   rocky_qt6_modules:
     required: false
     default: 'debug_info qt3d qt5compat qtcharts qtconnectivity qtdatavis3d qtgrpc qthttpserver qtimageformats qtlanguageserver qtlocation qtlottie qtmultimedia qtnetworkauth qtpdf qtpositioning qtquick3d qtquick3dphysics qtquickeffectmaker qtquicktimeline qtremoteobjects qtscxml qtsensors qtserialbus qtserialport qtshadertools qtspeech qtvirtualkeyboard qtwaylandcompositor qtwebchannel qtwebengine qtwebsockets qtwebview'
@@ -37,8 +39,8 @@ runs:
 
     - name: Clear up some spaces on disk
       run: |
-        # Delete files from host through the volumes
-        # It will have some "cannot remove" message, but but atleast 10GB will be cleared.
+        # Delete files from host through the volumes.
+        # It will have some "cannot remove" messages, but at least 20GB will be cleared.
         rm -rf /github/home/android || true
         rm -rf /github/home/dotnet || true
         rm -rf /github/home/ghc || true
@@ -47,8 +49,13 @@ runs:
         rm -rf /github/home/powershell || true
         rm -rf /github/home/chromium || true
         rm -rf /github/home/node_modules || true
-        rm -rf /github/home/CodeQL || true
+        rm -rf /github/home/hostedtoolcache || true
         rm -rf /github/home/boost || true
+        rm -rf /github/home/swift || true
+        rm -rf /github/home/miniconda || true
+        rm -rf /github/home/vcpkg || true
+        rm -rf /github/home/.cargo || true
+        rm -rf /github/home/.rustup || true
       shell: bash
 
     - name: Display disk space
@@ -66,9 +73,14 @@ runs:
           if dnf install -y epel-release && \
              dnf config-manager --set-enabled ${{ inputs.extra_repo }} devel && \
              dnf groupinstall "Development Tools" -y && \
-             dnf install -y alsa-lib-devel autoconf automake avahi-compat-libdns_sd-devel bison bzip2-devel cmake-gui curl-devel flex gcc gcc-c++ git libXcomposite libXi-devel libaio-devel libffi-devel nasm ncurses-devel nss libtool libxkbcommon libXcomposite libXdamage libXrandr libXtst libXcursor mesa-libOSMesa mesa-libOSMesa-devel meson openssl-devel patch pulseaudio-libs pulseaudio-libs-glib2 ocl-icd ocl-icd-devel opencl-headers qt5-qtbase-devel readline-devel sqlite-devel systemd-devel tcl-devel tcsh tk-devel yasm zip zlib-devel wget patchelf pcsc-lite libxkbfile perl-IPC-Cmd && \
+             dnf install -y alsa-lib-devel autoconf automake avahi-compat-libdns_sd-devel bison bzip2-devel cmake-gui curl-devel flex gcc gcc-c++ git libXcomposite libXi-devel libaio-devel libffi-devel nasm ncurses-devel nss libtool libxkbcommon libXcomposite libXdamage libXrandr libXtst libXcursor meson openssl-devel patch pulseaudio-libs pulseaudio-libs-glib2 ocl-icd ocl-icd-devel opencl-headers qt5-qtbase-devel readline-devel sqlite-devel systemd-devel tcl-devel tcsh tk-devel yasm zip zlib-devel wget patchelf pcsc-lite libxkbfile perl-IPC-Cmd perl-Time-Piece && \
              dnf install -y libX11-devel libXext-devel libXrender-devel libXrandr-devel libXcursor-devel libXi-devel libXxf86vm-devel libxkbcommon-devel && \
-             dnf install -y xz-devel mesa-libGLU mesa-libGLU-devel && \
+             dnf install -y xz-devel mesa-libGLU mesa-libGLU-devel libatomic && \
+             if [ "${{ inputs.rocky-version }}" = "9" ]; then \
+               dnf install -y mesa-compat-libOSMesa mesa-compat-libOSMesa-devel; \
+             else \
+               dnf install -y mesa-libOSMesa mesa-libOSMesa-devel; \
+             fi && \
              dnf clean all; then
             echo "Dependencies installed successfully"
             break
@@ -115,17 +127,25 @@ runs:
         fi
       shell: bash
 
-    - name: Install GCC 11 toolchain for Rocky Linux 8
-      if: ${{ inputs.rocky-version == '8' }}
+    - name: Install GCC ${{ inputs.gcc-toolset || '11' }} toolchain
+      if: ${{ inputs.gcc-toolset != '' || inputs.rocky-version == '8' }}
+      env:
+        GCC_TOOLSET: ${{ inputs.gcc-toolset || '11' }}
       run: |
+        # gcc-toolset-13 and later have no -toolchain subpackage, their metapackage installs the compilers
+        toolset_package="gcc-toolset-${GCC_TOOLSET}"
+        if [ "${GCC_TOOLSET}" -lt 13 ]; then
+          toolset_package="${toolset_package}-toolchain"
+        fi
+
         retry_count=0
         max_retries=5
 
         until [ $retry_count -ge $max_retries ]; do
           echo "Attempt $((retry_count + 1)) of $max_retries"
 
-          if dnf install -y gcc-toolset-11-toolchain; then
-            echo "GCC 11 toolchain installed successfully"
+          if dnf install -y ${toolset_package}; then
+            echo "GCC ${GCC_TOOLSET} toolchain installed successfully"
             break
           else
             retry_count=$((retry_count + 1))
@@ -137,18 +157,20 @@ runs:
         done
 
         if [ $retry_count -ge $max_retries ]; then
-          echo "Failed to install GCC 11 toolchain after $max_retries attempts"
+          echo "Failed to install GCC ${GCC_TOOLSET} toolchain after $max_retries attempts"
           exit 1
         fi
       shell: bash
 
-    - name: Enable GCC 11 toolchain for Rocky Linux 8
-      if: ${{ inputs.rocky-version == '8' }}
+    - name: Enable GCC ${{ inputs.gcc-toolset || '11' }} toolchain
+      if: ${{ inputs.gcc-toolset != '' || inputs.rocky-version == '8' }}
+      env:
+        GCC_TOOLSET: ${{ inputs.gcc-toolset || '11' }}
       run: |
-        source /opt/rh/gcc-toolset-11/enable
-        echo "/opt/rh/gcc-toolset-11/root/usr/bin" >> $GITHUB_PATH
-        echo "CC=/opt/rh/gcc-toolset-11/root/usr/bin/gcc" >> $GITHUB_ENV
-        echo "CXX=/opt/rh/gcc-toolset-11/root/usr/bin/g++" >> $GITHUB_ENV
+        source /opt/rh/gcc-toolset-${GCC_TOOLSET}/enable
+        echo "/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin" >> $GITHUB_PATH
+        echo "CC=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/gcc" >> $GITHUB_ENV
+        echo "CXX=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/g++" >> $GITHUB_ENV
         echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> $GITHUB_ENV
         gcc --version
         g++ --version
@@ -200,32 +222,13 @@ runs:
       shell: bash
 
     - name: Install Qt ${{ inputs.qt-version }}
-      if: ${{ inputs.vfx-platform == 'CY2023' }}
       uses: jurplel/install-qt-action@v4
       with:
         version: '${{ inputs.qt-version }}'
         host: 'linux'
         target: 'desktop'
-        arch: 'gcc_64'
-        dir: "${{ github.workspace }}/deps"
-        install-deps: 'false'
-        modules: ${{ inputs.qt5_modules }}
-        archives: ${{ inputs.rocky_qt5_archives }}
-        cache: false
-        setup-python: 'false'
-        tools: 'tools_qtcreator'
-        set-env: 'true'
-        tools-only: 'false'
-        aqtversion: '==3.2.*'
-
-    - name: Install Qt ${{ inputs.qt-version }}
-      if: ${{ inputs.vfx-platform == 'CY2024' }}
-      uses: jurplel/install-qt-action@v4
-      with:
-        version: '${{ inputs.qt-version }}'
-        host: 'linux'
-        target: 'desktop'
-        arch: 'gcc_64'
+        # Qt 6.7+ names this arch linux_gcc_64. aqt installs both into gcc_64.
+        arch: '${{ inputs.qt-arch }}'
         dir: "${{ github.workspace }}/deps"
         install-deps: 'false'
         modules: ${{ inputs.rocky_qt6_modules }}
@@ -272,15 +275,6 @@ runs:
     #     verbose: 2
 
     - name: Configure OpenRV
-      if: ${{ inputs.vfx-platform == 'CY2023' }}
-      run: |
-        cmake --version
-        export QT_HOME=/__w/OpenRV/OpenRV/deps/Qt/${{ inputs.qt-version}}/gcc_64
-        cmake -B _build -G "Ninja" -DCMAKE_BUILD_TYPE=${{ inputs.build-type }} -DRV_DEPS_QT_LOCATION=$QT_HOME -DRV_VFX_PLATFORM=${{ inputs.vfx-platform }}
-      shell: bash
-
-    - name: Configure OpenRV
-      if: ${{ inputs.vfx-platform == 'CY2024' }}
       run: |
         cmake --version
         export QT_HOME=/__w/OpenRV/OpenRV/deps/Qt/${{ inputs.qt-version}}/gcc_64

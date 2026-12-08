@@ -5,27 +5,67 @@
 #
 
 INCLUDE(rv_sed)
-FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
 
+# Find the lexer tool: prefer win_flex on Windows, fall back to flex
+IF(RV_TARGET_WINDOWS)
+  FIND_PROGRAM(_lex win_flex NO_CACHE)
+  IF(NOT _lex)
+    FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+  ENDIF()
+ELSEIF(APPLE)
+  # Prefer the Apple flex from the Xcode command line tools: the FlexLexer.h headers bundled with RV do not support flex 2.7, which Homebrew installs.
+  FIND_PROGRAM(
+    _lex flex
+    PATHS /usr/bin
+    NO_DEFAULT_PATH NO_CACHE
+  )
+  IF(NOT _lex)
+    FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+  ENDIF()
+ELSE()
+  FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
+ENDIF()
+
+# Get flex version using CMake string operations (no bash needed)
 EXECUTE_PROCESS(
-  COMMAND bash "-c" "${_lex} --version | cut -d '.' -f 2"
-  OUTPUT_VARIABLE _flex_minor_version
+  COMMAND ${_lex} --version
+  OUTPUT_VARIABLE _flex_version_output
   OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-
-EXECUTE_PROCESS(
-  COMMAND bash "-c" "${_lex} --version | grep Apple | wc -l | ${_sed} 's/ //g'"
-  OUTPUT_VARIABLE _flex_apple
-  OUTPUT_STRIP_TRAILING_WHITESPACE
+# Extract minor version: output is like "flex 2.6.4" or "win_flex 2.6.4"
+STRING(REGEX MATCH "[0-9]+\\.([0-9]+)" _flex_version_match "${_flex_version_output}")
+SET(_flex_minor_version
+    "${CMAKE_MATCH_1}"
 )
+IF(_flex_minor_version GREATER 6)
+  MESSAGE(FATAL_ERROR "${_lex} reports '${_flex_version_output}', but RV's FlexLexer.h headers only support flex 2.5 and 2.6. Install flex 2.6.")
+ENDIF()
+
+# Detect Apple flex (only relevant on macOS)
+IF(APPLE)
+  STRING(FIND "${_flex_version_output}" "Apple" _apple_pos)
+  IF(_apple_pos GREATER -1)
+    SET(_flex_apple
+        1
+    )
+  ELSE()
+    SET(_flex_apple
+        0
+    )
+  ENDIF()
+ELSE()
+  SET(_flex_apple
+      0
+  )
+ENDIF()
 
 SET(RV_FLEX_MINOR_VERSION
     ${_flex_minor_version}
-    CACHE STRING "The Flex/Lex tool minor version used for building RV."
+    CACHE STRING "The Flex/Lex tool minor version used for building RV." FORCE
 )
 SET(RV_FLEX_APPLE
     ${_flex_apple}
-    CACHE BOOL "Wether or not we're building with an Apple-compiled version of Flex/Lex tool."
+    CACHE BOOL "Wether or not we're building with an Apple-compiled version of Flex/Lex tool." FORCE
 )
 
 #
@@ -80,6 +120,8 @@ FUNCTION(lex_it)
       ${CMAKE_CURRENT_BINARY_DIR}/${input_file_name}.timestamp
   )
   FILE(TIMESTAMP ${arg_INPUT_FILE} _input_file_timestamp)
+  # Include the flex version so a different flex regenerates the lexer
+  STRING(APPEND _input_file_timestamp " ${_flex_version_output}")
   IF(EXISTS ${arg_OUTPUT_DIR}/${arg_OUTPUT_FILE}
      AND EXISTS ${input_timestamp_file}
   )
