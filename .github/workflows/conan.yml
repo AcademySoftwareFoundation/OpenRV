@@ -619,7 +619,6 @@ jobs:
           install: >-
             mingw-w64-x86_64-autotools
             mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-cmake-cmcldeps
             mingw-w64-x86_64-glew
             mingw-w64-x86_64-libarchive
             mingw-w64-x86_64-make
