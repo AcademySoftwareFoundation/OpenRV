@@ -8,6 +8,7 @@
 # Debugging options
 OPTION(RV_VERBOSE_INVOCATION "Show the compiler/link command invocation." OFF)
 OPTION(RV_SHOW_ALL_VARIABLES "Displays all build variables." ON)
+OPTION(RV_ENABLE_JXL "Build libjxl and enable JPEG XL support in OpenImageIO." OFF)
 
 #
 # General build options

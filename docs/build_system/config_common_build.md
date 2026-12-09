@@ -294,3 +294,11 @@ cmake --install _build --prefix _install
 ### 14. Building with Docker
 
 Building with Docker is currently only supported on Rocky Linux. Please refer to the Rocky Linux setup instructions for details.
+
+### 15. JPEG XL Support (Optional)
+
+JPEG XL support (via OIIO) is behind a build option.
+
+```bash
+-RV_ENABLE_JXL=ON
+```

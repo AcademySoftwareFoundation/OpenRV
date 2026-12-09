@@ -219,6 +219,12 @@ SET(RV_DEPS_NLOHMANN_JSON_DOWNLOAD_HASH
     "e155202b2a589137f6804724bd182f12"
 )
 
+# libjxl https://github.com/libjxl/libjxl libjxl is built from source via a recursive git clone (see cmake/dependencies/jxl.cmake), so its highway/brotli/skcms
+# sub-dependencies come from libjxl's own pinned third_party submodules rather than separate RV dependencies.
+SET(RV_DEPS_JXL_VERSION
+    "0.12.0"
+)
+
 # oiio https://github.com/AcademySoftwareFoundation/OpenImageIO
 SET(RV_DEPS_OIIO_VERSION
     "3.1.12.0"
