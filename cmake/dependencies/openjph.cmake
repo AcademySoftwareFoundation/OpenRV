@@ -8,13 +8,9 @@
 # Build instructions: https://github.com/aous72/OpenJPH/blob/master/docs/compiling.md
 #
 
-RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_OPENJPH" "${RV_DEPS_OPENJPH_VERSION}" "make" "")
-IF(RV_TARGET_LINUX)
-  # Overriding _lib_dir created in 'RV_CREATE_STANDARD_DEPS_VARIABLES' since this CMake-based project isn't using lib64
-  SET(_lib_dir
-      ${_install_dir}/lib
-  )
-ENDIF()
+# FORCE_LIB so _lib_dir is install/lib (build/openjph.cmake also passes -DCMAKE_INSTALL_LIBDIR=lib). Since 0.26, OpenJPH installs its library to
+# CMAKE_INSTALL_LIBDIR, which is lib64 on RHEL.
+RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_OPENJPH" "${RV_DEPS_OPENJPH_VERSION}" "make" "" FORCE_LIB)
 
 # OpenJPH ships CMake CONFIG files (openjph-config.cmake). CONFIG creates target `openjph` (not namespaced). Fall back to pkg-config.
 RV_FIND_DEPENDENCY(
