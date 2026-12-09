@@ -9,7 +9,10 @@ namespace Rv
 
     void ImGuiPythonBridge::PyObjectDeleter::operator()(PyObject* obj) const
     {
-        if (obj && !s_shuttingDown && Py_IsInitialized())
+        // Only touch the refcount when the calling thread holds the GIL. When RV is stopped with CTRL+C, exit() runs the static
+        // destructors from the SIGINT handler on the main thread while Python is still initialized but the GIL is not held, and
+        // releasing the last reference then crashes in the interpreter. Leaking the reference at process exit is harmless.
+        if (obj != nullptr && !s_shuttingDown && Py_IsInitialized() != 0 && PyGILState_Check() == 1)
         {
             Py_DECREF(obj);
         }
