@@ -13,7 +13,7 @@ IF(RV_TARGET_WINDOWS)
     FIND_PROGRAM(_lex flex NO_CACHE REQUIRED)
   ENDIF()
 ELSEIF(APPLE)
-  # Prefer the Apple flex from the Xcode command line tools: the FlexLexer.h headers bundled with RV do not support flex 2.7, which Homebrew installs.
+  # Prefer the Apple flex from the Xcode command line tools: it is the most tested flex on macOS and does not change with each Homebrew release.
   FIND_PROGRAM(
     _lex flex
     PATHS /usr/bin
@@ -32,13 +32,42 @@ EXECUTE_PROCESS(
   OUTPUT_VARIABLE _flex_version_output
   OUTPUT_STRIP_TRAILING_WHITESPACE
 )
-# Extract minor version: output is like "flex 2.6.4" or "win_flex 2.6.4"
-STRING(REGEX MATCH "[0-9]+\\.([0-9]+)" _flex_version_match "${_flex_version_output}")
-SET(_flex_minor_version
+# Extract the full version: output is like "flex 2.6.4", "flex 2.6.4 Apple(flex-35)" or "win_flex 2.6.4"
+STRING(REGEX MATCH "([0-9]+)\\.([0-9]+)\\.([0-9]+)" _flex_version "${_flex_version_output}")
+IF(NOT _flex_version)
+  MESSAGE(FATAL_ERROR "Cannot read the flex version from '${_lex} --version', which printed: '${_flex_version_output}'")
+ENDIF()
+SET(_flex_major_version
     "${CMAKE_MATCH_1}"
 )
-IF(_flex_minor_version GREATER 6)
-  MESSAGE(FATAL_ERROR "${_lex} reports '${_flex_version_output}', but RV's FlexLexer.h headers only support flex 2.5 and 2.6. Install flex 2.6.")
+SET(_flex_minor_version
+    "${CMAKE_MATCH_2}"
+)
+SET(_flex_subminor_version
+    "${CMAKE_MATCH_3}"
+)
+
+# Newest flex release whose FlexLexer.h class the bundled Mu and Gto headers were checked against.
+SET(_flex_newest_verified_version
+    "2.7.17"
+)
+SET(_flex_supported_versions
+    "2.5.x, 2.6.0 to 2.6.4, 2.6.9 to 2.6.17, and 2.7.x"
+)
+# flex 2.6.5 to 2.6.8 renamed members of the C++ lexer class, and 2.6.9 reverted the renames.
+IF(NOT _flex_major_version EQUAL 2
+   OR (_flex_version VERSION_GREATER_EQUAL 2.6.5
+       AND _flex_version VERSION_LESS 2.6.9)
+)
+  MESSAGE(
+    FATAL_ERROR
+      "${_lex} reports '${_flex_version_output}', which RV's FlexLexer.h headers do not support. Supported flex versions: ${_flex_supported_versions}."
+  )
+ELSEIF(_flex_version VERSION_GREATER _flex_newest_verified_version)
+  MESSAGE(
+    WARNING
+      "${_lex} reports flex ${_flex_version}, which is newer than flex ${_flex_newest_verified_version}, the newest release RV's FlexLexer.h headers were verified against. If the Mu or Gto lexer fails to compile, compare the C++ lexer class in that flex's FlexLexer.h with the bundled headers."
+  )
 ENDIF()
 
 # Detect Apple flex (only relevant on macOS)
@@ -59,9 +88,17 @@ ELSE()
   )
 ENDIF()
 
+SET(RV_FLEX_MAJOR_VERSION
+    ${_flex_major_version}
+    CACHE STRING "The Flex/Lex tool major version used for building RV." FORCE
+)
 SET(RV_FLEX_MINOR_VERSION
     ${_flex_minor_version}
     CACHE STRING "The Flex/Lex tool minor version used for building RV." FORCE
+)
+SET(RV_FLEX_SUBMINOR_VERSION
+    ${_flex_subminor_version}
+    CACHE STRING "The Flex/Lex tool subminor version used for building RV." FORCE
 )
 SET(RV_FLEX_APPLE
     ${_flex_apple}
