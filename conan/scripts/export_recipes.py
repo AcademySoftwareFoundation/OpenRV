@@ -56,15 +56,25 @@ def patch_conandata(recipe_path: Path, dep: dict) -> None:
     print(f"  Patched conandata.yml: added sources entry for {dep['name']}/{version}")
 
 
+def fetch_pinned_refs(cci_dir: Path, deps: list[dict]) -> None:
+    """Fetch every cci_ref into the shallow CCI clone with one git fetch.
+
+    One fetch per ref can fail with "shallow file has changed since we read
+    it" when git's background auto gc from the previous fetch rewrites
+    .git/shallow.
+    """
+    cci_refs = sorted({dep["cci_ref"] for dep in deps})
+    subprocess.run(["git", "-C", str(cci_dir), "fetch", "--quiet", "--depth", "1", "origin", *cci_refs], check=True)
+
+
 def extract_pinned_recipe(cci_dir: Path, dep: dict) -> Path:
-    """Fetch dep's cci_ref into the CCI clone and extract its recipe folder.
+    """Extract dep's recipe folder at its cci_ref from the CCI clone.
 
     Returns the extracted recipe folder, under CCI_DIR/_pinned/<cci_ref>/.
     """
     cci_ref = dep["cci_ref"]
     rel = f"recipes/{dep['name']}/{dep['cci_folder']}"
 
-    subprocess.run(["git", "-C", str(cci_dir), "fetch", "--quiet", "--depth", "1", "origin", cci_ref], check=True)
     archive = subprocess.run(
         ["git", "-C", str(cci_dir), "archive", "--format=tar", cci_ref, rel],
         check=True,
@@ -86,6 +96,12 @@ def main() -> None:
 
     conan = conan_exec()
     pkgs = load_packages()
+
+    try:
+        fetch_pinned_refs(Path(cci_dir), pkgs["deps"])
+    except subprocess.CalledProcessError as e:
+        print(f"::error::Could not fetch pinned CCI commits: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Intentionally exports ALL deps, including windows_only entries, on
     # every platform. Exporting is cheap (no compilation) and ensures that
