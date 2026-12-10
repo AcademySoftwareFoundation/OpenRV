@@ -54,10 +54,10 @@ SET(RV_DEPS_DOCTEST_DOWNLOAD_HASH
 
 # expat https://github.com/libexpat/libexpat
 SET(RV_DEPS_EXPAT_VERSION
-    "2.6.3"
+    "2.11.0"
 )
 SET(RV_DEPS_EXPAT_DOWNLOAD_HASH
-    "985086e206a01e652ca460eb069e4780"
+    "e29333d102bc5b54e95d23f0d09c72d5"
 )
 
 # ffmpeg https://github.com/FFmpeg/FFmpeg
@@ -146,10 +146,10 @@ ENDIF()
 
 # gc https://github.com/ivmai/bdwgc
 SET(RV_DEPS_GC_VERSION
-    "8.2.2"
+    "8.2.12"
 )
 SET(RV_DEPS_GC_DOWNLOAD_HASH
-    "2ca38d05e1026b3426cf6c24ca3a7787"
+    "80bbfcad2323b02b429c3a92d8d56857"
 )
 
 # glew https://github.com/nigels-com/glew
@@ -237,10 +237,10 @@ SET(RV_DEPS_OPENJPEG_DOWNLOAD_HASH
 
 # openjph https://github.com/aous72/OpenJPH
 SET(RV_DEPS_OPENJPH_VERSION
-    "0.23.1"
+    "0.33.0"
 )
 SET(RV_DEPS_OPENJPH_DOWNLOAD_HASH
-    "7359c6516616ff2a0440c90b784c1302"
+    "ff4b1fd07374ba4ac3cfd4915661827a"
 )
 
 # otio https://github.com/AcademySoftwareFoundation/OpenTimelineIO
@@ -278,10 +278,10 @@ SET(RV_DEPS_RAW_VERSION_LIB
 
 # spdlog https://github.com/gabime/spdlog
 SET(RV_DEPS_SPDLOG_VERSION
-    "1.11.0"
+    "1.17.0"
 )
 SET(RV_DEPS_SPDLOG_DOWNLOAD_HASH
-    "cd620e0f103737a122a3b6539bd0a57a"
+    "f0d8dd02539fe609bdfd42c0549fe28d"
 )
 
 # tiff https://gitlab.com/libtiff/libtiff
