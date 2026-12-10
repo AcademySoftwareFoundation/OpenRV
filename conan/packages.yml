@@ -22,19 +22,42 @@
 #                  non-Windows platforms (openrvcore-conanfile.py and
 #                  conan_install_target.py). Recipes are still exported on
 #                  all platforms so that replace_requires can always resolve.
+#   cci_ref      - Full CCI commit SHA to export the recipe from. Required,
+#                  so CCI dropping or changing a version on master never
+#                  changes what gets built. Bump it together with version:
+#                  conan/scripts/find_cci_ref.py <name> <version> prints the
+#                  newest CCI commit whose recipe lists that version.
+#                  validate_packages_yml.py --check-cci (run in CI) checks
+#                  every pin.
+#   source_url,
+#   source_sha256 - Optional pair. Adds a sources entry to conandata.yml
+#                  when the recipe does not list the version.
 
 deps:
   - name: zlib
+    # Dropped from CCI master by #31365.
     version: "1.3.2"
     channel: common
     cci_folder: all
+    cci_ref: "95e2945d808e8b1e16a1e034d4e871ad1665685c"
     options:
       "zlib/*:shared": "True"
+
+  - name: minizip
+    # zlib's contrib/minizip, same version as zlib above. Static, without bzip2, like the minizip OpenRV builds from zlib sources.
+    version: "1.3.2"
+    channel: common
+    cci_folder: all
+    cci_ref: "1c5ae043c8c8c69643fc9ca0d0daa7bff8b5a8dc"
+    options:
+      "minizip/*:shared": "False"
+      "minizip/*:bzip2": "False"
 
   - name: libatomic_ops
     version: "7.10.0"
     channel: common
     cci_folder: all
+    cci_ref: "e02c3afa01526f030cf8369b268991b2af09b5da"
     options:
       "libatomic_ops/*:shared": "False"
 
@@ -45,13 +68,16 @@ deps:
     version: "1.2.4"
     channel: common
     cci_folder: all
+    cci_ref: "a6bb00486f2ce1813b96324fa8088afc7e653f4c"
     options:
       "libwebp/*:shared": "False"
 
   - name: dav1d
+    # Dropped from CCI master by #30633.
     version: "1.5.3"
     channel: common
     cci_folder: all
+    cci_ref: "f91404d24a35201d581e2e99db593fd27b7fc56b"
     options:
       "dav1d/*:shared": "True"
 
@@ -61,6 +87,7 @@ deps:
     version: "2.1.5"
     channel: common
     cci_folder: all
+    cci_ref: "02f44a476c552359238748685548557150a87146"
     options:
       "libjpeg-turbo/*:shared": "True"
 
@@ -68,6 +95,7 @@ deps:
     version: "1.85.0"
     channel: vfx2025
     cci_folder: all
+    cci_ref: "ff1a11b73aa715f4dae09d6bf87be39f8f8b635f"
     options:
       "boost/*:shared": "True"
       "boost/*:extra_b2_flags": "-d+0 -s NO_LZMA=1"
@@ -76,15 +104,18 @@ deps:
     version: "3.1.12"
     channel: vfx2025
     cci_folder: all
+    cci_ref: "9c7f1e05363690a08ac7bdf009f66df585c62c45"
     source_url: "https://github.com/AcademySoftwareFoundation/Imath/archive/refs/tags/v3.1.12.tar.gz"
     source_sha256: "8a1bc258f3149b5729c2f4f8ffd337c0e57f09096e4ba9784329f40c4a9035da"
     options:
       "imath/*:shared": "True"
 
   - name: libdeflate
+    # Dropped from CCI master by #31644.
     version: "1.25"
     channel: common
     cci_folder: all
+    cci_ref: "44172b21aba4c06acc798e7462556603b3d7abd8"
     options:
       "libdeflate/*:shared": "True"
 
@@ -92,6 +123,7 @@ deps:
     version: "3.3.6"
     channel: vfx2025
     cci_folder: "3.x"
+    cci_ref: "c0bd0d49905923d3f45bb777a84017ea8468f02d"
     source_url: "https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v3.3.6.tar.gz"
     source_sha256: "2e3c14c0fd47938819cab0a1d9e0a6dc3d276cdec556745eb7521f6add4deed9"
     options:
@@ -99,9 +131,11 @@ deps:
 
   - name: libpng
     # 1.6.55 rotated; 1.6.58 is a patch bump within 1.6.x.
+    # 1.6.58 dropped from CCI master by #31104.
     version: "1.6.58"
     channel: common
     cci_folder: all
+    cci_ref: "38b852d48946bb469874e70eb90425789d4360a2"
     options:
       "libpng/*:shared": "True"
 
@@ -109,6 +143,7 @@ deps:
     version: "2.5.4"
     channel: common
     cci_folder: all
+    cci_ref: "542159a425538681b51828d488aaa34615b0d99b"
     options:
       "openjpeg/*:shared": "True"
 
@@ -118,17 +153,19 @@ deps:
     version: "0.21.2"
     channel: common
     cci_folder: all
+    cci_ref: "97da6c01acef1f4d482fa71b156bf4008bcdc7e0"
     options:
       "libraw/*:shared": "True"
       "libraw/*:with_jpeg": "libjpeg-turbo"
       "libraw/*:with_jasper": "False"
 
   - name: openjph
-    # 0.26.3 rotated; 0.27.0 is the only remaining version in CCI.
-    # Minor bump; validate CMake target name compatibility.
+    # 0.26.3 rotated; 0.27.0 was a minor bump, validate CMake target name
+    # compatibility. 0.27.0 dropped from CCI master by #30472.
     version: "0.27.0"
     channel: common
     cci_folder: all
+    cci_ref: "0035c1270199ebc5e07d93452d3123f169217c0f"
     options:
       "openjph/*:shared": "True"
       "openjph/*:with_tiff": "False"
@@ -136,17 +173,20 @@ deps:
   - name: openssl
     # Used to override the openssl version pulled in transitively by ffmpeg.
     # Not used directly by OpenRV at runtime.
-    version: "3.6.2"
+    version: "3.5.10"
     channel: vfx2025
     cci_folder: "3.x.x"
+    cci_ref: "69e8d7b059d54fa4a31edfaac2de5daf8410d676"
     options:
       "openssl/*:shared": "True"
       "openssl/*:no_zlib": "True"
 
   - name: pcre2
+    # Dropped from CCI master by #30390.
     version: "10.44"
     channel: common
     cci_folder: all
+    cci_ref: "b7c0620e2ab20d1152537b92fbb92276ef5d8d3d"
     windows_only: true
     options:
       "pcre2/*:shared": "True"
