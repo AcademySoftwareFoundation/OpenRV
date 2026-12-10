@@ -22,14 +22,32 @@
 #                  non-Windows platforms (openrvcore-conanfile.py and
 #                  conan_install_target.py). Recipes are still exported on
 #                  all platforms so that replace_requires can always resolve.
+#   cci_ref      - Optional. Full CCI commit SHA to export the recipe from,
+#                  instead of CCI master. Use it once CCI drops the pinned
+#                  version, so the recipe, its patches and conandata.yml
+#                  still match that version.
+#   source_url,
+#   source_sha256 - Optional pair. Adds a sources entry to conandata.yml
+#                  when the recipe does not list the version.
 
 deps:
   - name: zlib
+    # Dropped from CCI master by #31365.
+    version: "1.3.2"
+    channel: common
+    cci_folder: all
+    cci_ref: "95e2945d808e8b1e16a1e034d4e871ad1665685c"
+    options:
+      "zlib/*:shared": "True"
+
+  - name: minizip
+    # zlib's contrib/minizip, same version as zlib above. Static, without bzip2, like the minizip OpenRV builds from zlib sources.
     version: "1.3.2"
     channel: common
     cci_folder: all
     options:
-      "zlib/*:shared": "True"
+      "minizip/*:shared": "False"
+      "minizip/*:bzip2": "False"
 
   - name: libatomic_ops
     version: "7.10.0"
@@ -49,9 +67,11 @@ deps:
       "libwebp/*:shared": "False"
 
   - name: dav1d
+    # Dropped from CCI master by #30633.
     version: "1.5.3"
     channel: common
     cci_folder: all
+    cci_ref: "f91404d24a35201d581e2e99db593fd27b7fc56b"
     options:
       "dav1d/*:shared": "True"
 
@@ -99,9 +119,11 @@ deps:
 
   - name: libpng
     # 1.6.55 rotated; 1.6.58 is a patch bump within 1.6.x.
+    # 1.6.58 dropped from CCI master by #31104.
     version: "1.6.58"
     channel: common
     cci_folder: all
+    cci_ref: "38b852d48946bb469874e70eb90425789d4360a2"
     options:
       "libpng/*:shared": "True"
 
@@ -124,11 +146,12 @@ deps:
       "libraw/*:with_jasper": "False"
 
   - name: openjph
-    # 0.26.3 rotated; 0.27.0 is the only remaining version in CCI.
-    # Minor bump; validate CMake target name compatibility.
+    # 0.26.3 rotated; 0.27.0 was a minor bump, validate CMake target name
+    # compatibility. 0.27.0 dropped from CCI master by #30472.
     version: "0.27.0"
     channel: common
     cci_folder: all
+    cci_ref: "0035c1270199ebc5e07d93452d3123f169217c0f"
     options:
       "openjph/*:shared": "True"
       "openjph/*:with_tiff": "False"
@@ -136,17 +159,20 @@ deps:
   - name: openssl
     # Used to override the openssl version pulled in transitively by ffmpeg.
     # Not used directly by OpenRV at runtime.
-    version: "3.6.2"
+    version: "3.5.10"
     channel: vfx2025
     cci_folder: "3.x.x"
+    cci_ref: "6516c570ad807eee47ce675c2f4ba917e9737e1e"
     options:
       "openssl/*:shared": "True"
       "openssl/*:no_zlib": "True"
 
   - name: pcre2
+    # Dropped from CCI master by #30390.
     version: "10.44"
     channel: common
     cci_folder: all
+    cci_ref: "b7c0620e2ab20d1152537b92fbb92276ef5d8d3d"
     windows_only: true
     options:
       "pcre2/*:shared": "True"
