@@ -169,7 +169,9 @@ runs:
     - name: Build OpenRV dependencies
       if: steps.cmake-dependencies.outputs.cache-hit != 'true'
       run: |
-        cmake --build _build --config ${{ inputs.build-type }} --target dependencies --parallel=$(python -c 'import os; print(os.cpu_count())') -v
+        # Retry once so a transient download or clone failure does not fail the job. Ninja resumes where it stopped.
+        build_dependencies() { cmake --build _build --config ${{ inputs.build-type }} --target dependencies --parallel=$(python -c 'import os; print(os.cpu_count())') -v; }
+        build_dependencies || { echo "::warning::Building the dependencies failed, retrying once"; build_dependencies; }
         ls -al _build
       shell: bash
 
