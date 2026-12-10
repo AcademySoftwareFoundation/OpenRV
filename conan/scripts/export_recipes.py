@@ -3,16 +3,19 @@
 
 Each recipe is exported from the cloned conan-center-index (CCI_DIR env var)
 under @openrv/<channel> so that replace_requires in conan/profiles/common can
-resolve transitive deps locally during the build step.
+resolve transitive deps locally during the build step. Every dep is exported
+from its cci_ref commit, never from the clone's checked-out commit.
 
 Environment variables:
     CCI_DIR    - Path to the cloned conan-center-index repo (required).
     CONAN_EXEC - Full path to the conan binary (optional; defaults to "conan").
 """
 
+import io
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -53,6 +56,28 @@ def patch_conandata(recipe_path: Path, dep: dict) -> None:
     print(f"  Patched conandata.yml: added sources entry for {dep['name']}/{version}")
 
 
+def extract_pinned_recipe(cci_dir: Path, dep: dict) -> Path:
+    """Fetch dep's cci_ref into the CCI clone and extract its recipe folder.
+
+    Returns the extracted recipe folder, under CCI_DIR/_pinned/<cci_ref>/.
+    """
+    cci_ref = dep["cci_ref"]
+    rel = f"recipes/{dep['name']}/{dep['cci_folder']}"
+
+    subprocess.run(["git", "-C", str(cci_dir), "fetch", "--quiet", "--depth", "1", "origin", cci_ref], check=True)
+    archive = subprocess.run(
+        ["git", "-C", str(cci_dir), "archive", "--format=tar", cci_ref, rel],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+    dest = cci_dir / "_pinned" / cci_ref
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(dest, filter="data")
+    print(f"  Using {rel} from CCI commit {cci_ref}")
+    return dest / rel
+
+
 def main() -> None:
     cci_dir = os.environ.get("CCI_DIR")
     if not cci_dir:
@@ -74,7 +99,12 @@ def main() -> None:
         cci_folder = dep["cci_folder"]
         ref = f"{name}/{version}@{CONAN_USER}/{channel}"
 
-        recipe_path = Path(cci_dir) / "recipes" / name / cci_folder
+        try:
+            recipe_path = extract_pinned_recipe(Path(cci_dir), dep)
+        except subprocess.CalledProcessError as e:
+            print(f"::error::Could not extract {name}/{cci_folder} at {dep['cci_ref']}: {e}", file=sys.stderr)
+            failures.append(f"{name}/{version}")
+            continue
         if not recipe_path.is_dir():
             print(f"::error::Recipe folder not found: {recipe_path}", file=sys.stderr)
             failures.append(f"{name}/{version}")
