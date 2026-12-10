@@ -3,8 +3,8 @@
 
 Each recipe is exported from the cloned conan-center-index (CCI_DIR env var)
 under @openrv/<channel> so that replace_requires in conan/profiles/common can
-resolve transitive deps locally during the build step. A dep with cci_ref is
-exported from that CCI commit instead of the clone's checked-out commit.
+resolve transitive deps locally during the build step. Every dep is exported
+from its cci_ref commit, never from the clone's checked-out commit.
 
 Environment variables:
     CCI_DIR    - Path to the cloned conan-center-index repo (required).
@@ -99,15 +99,12 @@ def main() -> None:
         cci_folder = dep["cci_folder"]
         ref = f"{name}/{version}@{CONAN_USER}/{channel}"
 
-        if dep.get("cci_ref"):
-            try:
-                recipe_path = extract_pinned_recipe(Path(cci_dir), dep)
-            except subprocess.CalledProcessError as e:
-                print(f"::error::Could not extract {name}/{cci_folder} at {dep['cci_ref']}: {e}", file=sys.stderr)
-                failures.append(f"{name}/{version}")
-                continue
-        else:
-            recipe_path = Path(cci_dir) / "recipes" / name / cci_folder
+        try:
+            recipe_path = extract_pinned_recipe(Path(cci_dir), dep)
+        except subprocess.CalledProcessError as e:
+            print(f"::error::Could not extract {name}/{cci_folder} at {dep['cci_ref']}: {e}", file=sys.stderr)
+            failures.append(f"{name}/{version}")
+            continue
         if not recipe_path.is_dir():
             print(f"::error::Recipe folder not found: {recipe_path}", file=sys.stderr)
             failures.append(f"{name}/{version}")
