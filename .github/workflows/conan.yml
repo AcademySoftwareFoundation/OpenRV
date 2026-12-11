@@ -350,6 +350,17 @@ jobs:
           $CONAN_EXECUTABLE remote remove aswftesting 2>/dev/null || true
           $CONAN_EXECUTABLE remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
 
+      - name: Export pinned dependency recipes
+        # The ASWF remote can hold several revisions of a recipe, and its latest
+        # one is not always the revision conan/packages/ pins (libdeflate/1.25
+        # has a newer one whose conandata.yml lacks 1.25). conan install uses a
+        # recipe from the local cache before the remote, so export the pinned
+        # recipes first. --build=missing then builds any dep with no binary yet.
+        run: |
+          git init -q /tmp/cci
+          git -C /tmp/cci remote add origin https://github.com/conan-io/conan-center-index.git
+          CCI_DIR=/tmp/cci CONAN_EXEC="$CONAN_EXECUTABLE" python3 conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx-platform }}"
+
       - name: Export OpenRVCore recipe to Conan's cache
         run: |
           export QT_HOME=/__w/OpenRV/OpenRV/deps/Qt/${{ matrix.qt-version}}/gcc_64
@@ -532,6 +543,13 @@ jobs:
         run: |
           /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan remote remove aswftesting 2>/dev/null || true
           /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
+
+      - name: Export pinned dependency recipes
+        # See conan.yml Rocky step of the same name for rationale.
+        run: |
+          git init -q /tmp/cci
+          git -C /tmp/cci remote add origin https://github.com/conan-io/conan-center-index.git
+          CCI_DIR=/tmp/cci CONAN_EXEC=/Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan python3 conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx-platform }}"
 
       - name: Export OpenRVCore recipe
         run: |
@@ -784,6 +802,15 @@ jobs:
           source ~/.bash_profile
           conan remote remove aswftesting 2>/dev/null || true
           conan remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
+        shell: msys2 {0}
+
+      - name: Export pinned dependency recipes
+        # See conan.yml Rocky step of the same name for rationale.
+        run: |
+          source ~/.bash_profile
+          git init -q D:/cci
+          git -C D:/cci remote add origin https://github.com/conan-io/conan-center-index.git
+          CCI_DIR=D:/cci CONAN_EXEC=conan python3 conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx-platform }}"
         shell: msys2 {0}
 
       - name: Export OpenRVCore recipe
