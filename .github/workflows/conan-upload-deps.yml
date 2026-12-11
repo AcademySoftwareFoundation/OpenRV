@@ -1,37 +1,43 @@
 name: Conan Upload Deps
 
-# Batch-builds OpenRV's Conan deps declared in conan/packages.yml and
-# uploads them to the ASWF Conan remote. Year-specific deps (CY2025.cmake)
-# are published under @openrv/vfx2025; year-independent deps (CYCOMMON.cmake)
-# under @openrv/common. Channel is driven by the `channel` field in
-# packages.yml. On pull_request (path-filtered to conan/** and this
+# Batch-builds OpenRV's Conan deps declared in conan/packages/ and uploads
+# them to the ASWF Conan remote, for every supported VFX year (one
+# conan/packages/cyYYYY.yml each). Year-specific deps (CY20XX.cmake) are
+# published under @openrv/vfxYYYY; year-independent deps (CYCOMMON.cmake,
+# conan/packages/common.yml) under @openrv/common. On pull_request (path-filtered to conan/** and this
 # workflow), the full matrix runs but upload + verify steps are skipped
 # (build-only validation). Actual uploads happen via workflow_dispatch
 # after the PR merges.
 #
 # Covers every platform in conan.yml's build matrix:
 #
-#   rocky8   - amd64/rockylinux:8 + gcc-toolset-11      (profile x86_64_rocky8)
-#   macos    - macos-15 (arm64) + Apple clang           (profile arm64_apple_release)
-#   windows  - windows-2022 + MSVC + MSYS2              (profile x86_64_windows)
+#   rocky8   - amd64/rockylinux:8 + gcc-toolset-11 (CY2025) or -14 (CY2026)
+#              (profile x86_64_rocky8_cyYYYY)
+#   macos    - macos-15 (arm64) + Apple clang      (profile arm64_apple_release_cyYYYY)
+#   windows  - windows-2022 + MSVC + MSYS2         (profile x86_64_windows_cyYYYY)
+#
+# Linux builds the common deps once per year because its compiler differs
+# per year. macOS and Windows use the same toolchain for every year, so
+# conan/scripts/gen_matrix.py gives them the common deps once, under the
+# newest selected year.
 #
 # Rocky 9 is intentionally NOT uploaded. Its Conan profile is identical
-# to Rocky 8's (os=Linux, compiler=gcc/11/libstdc++11), so binaries
+# to Rocky 8's (os=Linux, same gcc version, libstdc++11), so binaries
 # uploaded from a Rocky 9 runner share the same package_id as Rocky 8
 # but carry newer glibc / libstdc++ symbol requirements and break Rocky
-# 8 consumers at link time. VFX CY2025 defines one Linux target (glibc
-# 2.28 = Rocky 8); Rocky 9 consumes the Rocky 8 binaries, which are
+# 8 consumers at link time. The VFX Reference Platform defines one Linux
+# target (glibc 2.28 = Rocky 8); Rocky 9 consumes the Rocky 8 binaries, which are
 # forward-compatible.
 #
 # Platform binaries live under the same @openrv/<channel> ref; Conan keeps
 # them separate by package_id derived from settings.
 #
 # Each matrix cell:
-#   1. Exports every packages.yml recipe under @openrv/<channel> so that
-#      replace_requires in conan/profiles/common can resolve transitive
-#      deps locally.
+#   1. Exports every recipe of the row's year under @openrv/<channel> so
+#      that replace_requires in conan/profiles/common_cyYYYY can resolve
+#      transitive deps locally.
 #   2. Runs `conan install --requires=<target>@openrv/<channel> --build=missing`
-#      with the full option union across packages.yml, plus forced local
+#      with the full option union across the year's deps, plus forced local
 #      rebuild of glibc-sensitive host tools (b2, meson, nasm) to defend
 #      against CCI prebuilts built on newer hosts.
 #   3. Uploads every @openrv/* ref in cache (target + transitives).
@@ -62,6 +68,10 @@ on:
         description: "Comma-separated subset of rocky8,macos,windows (empty = all)"
         required: false
         default: "rocky8,macos,windows"
+      vfx_platforms:
+        description: "Comma-separated VFX years, e.g. CY2025,CY2026 (empty = every year in conan/packages/)"
+        required: false
+        default: ""
 
 env:
   REMOTE_NAME: ${{ inputs.remote || 'aswftesting' }}
@@ -72,8 +82,8 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Validates that conan/profiles/common [replace_requires] is in sync with
-  # conan/packages.yml, and that every dep's cci_ref lists its version.
+  # Validates that conan/profiles/common_cy* are in sync with conan/packages/,
+  # and that every dep's cci_ref lists its version.
   # Fails fast before any build jobs run.
   # To fix: run `python3 conan/scripts/gen_profile_common.py` and commit,
   # or `python3 conan/scripts/find_cci_ref.py <name> <version>` for a pin.
@@ -93,25 +103,27 @@ jobs:
       - name: Install PyYAML
         run: python3 -m pip install --user pyyaml
 
-      - name: Validate profiles/common matches packages.yml
+      - name: Validate profiles/common_cy* match conan/packages/
         run: python3 conan/scripts/gen_profile_common.py --check
 
-      - name: Validate packages.yml CCI pins
+      - name: Validate conan/packages/ CCI pins
         run: python3 conan/scripts/validate_packages_yml.py --check-cci
 
   # ---------------------------------------------------------------------------
-  # Reads conan/packages.yml and emits two matrices:
-  #   matrix_nonwindows - excludes windows_only entries (Linux + macOS jobs)
-  #   matrix_windows    - all entries, including windows_only (Windows job)
-  # Optionally narrows to a single package via the `only` input.
+  # Reads conan/packages/ and emits one matrix per platform job
+  # (matrix_linux, matrix_macos, matrix_windows), one row per dep per VFX
+  # year. windows_only entries only appear in matrix_windows. Optionally
+  # narrows to some years (`vfx_platforms`) or one package (`only`).
   # ---------------------------------------------------------------------------
   prepare-matrix:
     needs: check-profile-sync
     runs-on: ubuntu-latest
     outputs:
-      matrix_nonwindows: ${{ steps.gen.outputs.matrix_nonwindows }}
+      matrix_linux: ${{ steps.gen.outputs.matrix_linux }}
+      matrix_macos: ${{ steps.gen.outputs.matrix_macos }}
       matrix_windows: ${{ steps.gen.outputs.matrix_windows }}
-      count_nonwindows: ${{ steps.gen.outputs.count_nonwindows }}
+      count_linux: ${{ steps.gen.outputs.count_linux }}
+      count_macos: ${{ steps.gen.outputs.count_macos }}
       count_windows: ${{ steps.gen.outputs.count_windows }}
     steps:
       - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
@@ -126,23 +138,19 @@ jobs:
       - name: Install PyYAML
         run: python3 -m pip install --user pyyaml
 
-      - name: Generate matrix from conan/packages.yml
+      - name: Generate matrices from conan/packages/
         id: gen
         env:
           ONLY: ${{ inputs.only || '' }}
-        run: |
-          if [ -n "$ONLY" ]; then
-            python3 conan/scripts/gen_matrix.py --only "$ONLY" >> "$GITHUB_OUTPUT"
-          else
-            python3 conan/scripts/gen_matrix.py >> "$GITHUB_OUTPUT"
-          fi
+          VFX_PLATFORMS: ${{ inputs.vfx_platforms || '' }}
+        run: python3 conan/scripts/gen_matrix.py --vfx-platforms "$VFX_PLATFORMS" --only "$ONLY" >> "$GITHUB_OUTPUT"
   # ---------------------------------------------------------------------------
-  # Rocky Linux 8 - gcc-toolset-11, Python 3.11 from AppStream.
+  # Rocky Linux 8 - gcc-toolset-11 (CY2025) or -14 (CY2026), Python 3.11 from AppStream.
   # ---------------------------------------------------------------------------
   rocky8:
-    name: "rocky8: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
+    name: "rocky8 ${{ matrix.vfx_platform }}: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
     needs: prepare-matrix
-    if: needs.prepare-matrix.outputs.count_nonwindows != '0' && contains(format(',{0},', inputs.platforms || 'rocky8,macos,windows'), ',rocky8,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.prepare-matrix.outputs.count_linux != '0' && contains(format(',{0},', inputs.platforms || 'rocky8,macos,windows'), ',rocky8,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     container:
       image: amd64/rockylinux:8
@@ -151,12 +159,15 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        include: ${{ fromJSON(needs.prepare-matrix.outputs.matrix_nonwindows) }}
+        include: ${{ fromJSON(needs.prepare-matrix.outputs.matrix_linux) }}
 
     env:
       CONAN_LOGIN_USERNAME: ${{ secrets.ARTIFACTORY_USER }}
       CONAN_PASSWORD: ${{ secrets.ARTIFACTORY_TOKEN }}
-      CONAN_PROFILE: x86_64_rocky8
+      CONAN_PROFILE: x86_64_rocky8_${{ matrix.vfx_suffix }}
+      # gcc-toolset per VFX year; must match compiler.version in CONAN_PROFILE.
+      # An unlisted year fails at the install step.
+      GCC_TOOLSET: ${{ matrix.vfx_platform == 'CY2025' && '11' || matrix.vfx_platform == 'CY2026' && '14' || 'unknown-year' }}
       IS_WINDOWS_JOB: "0"
       CCI_DIR: /tmp/cci
 
@@ -168,8 +179,8 @@ jobs:
             exit 1
           fi
       - name: Install base system packages
-        # VFX Reference Platform CY2025 mandates Python 3.11. Rocky 8's
-        # default python3 is 3.6.8, too old for meson (>=3.7). Install
+        # Python only runs Conan and the scripts here. Rocky 8's default
+        # python3 is 3.6.8, too old for meson (>=3.7). Install
         # python3.11 from AppStream and expose it as the default `python3`
         # via /usr/local/bin so every subsequent step picks it up.
         run: |
@@ -181,18 +192,23 @@ jobs:
           ln -sf /usr/bin/pip3.11 /usr/local/bin/pip3
           python3 --version
           dnf clean all
-      - name: Install gcc-toolset-11
+      - name: Install gcc-toolset-${{ env.GCC_TOOLSET }}
         run: |
+          # gcc-toolset-13 and later have no -toolchain subpackage, their metapackage installs the compilers.
+          toolset_package="gcc-toolset-${GCC_TOOLSET}"
+          if [ "${GCC_TOOLSET}" -lt 13 ]; then
+            toolset_package="${toolset_package}-toolchain"
+          fi
           for i in 1 2 3 4 5; do
-            dnf install -y gcc-toolset-11-toolchain && break
+            dnf install -y "${toolset_package}" && break
             echo "attempt $i failed, retrying in 5s"; sleep 5
           done
-      - name: Enable gcc-toolset-11
+      - name: Enable gcc-toolset-${{ env.GCC_TOOLSET }}
         run: |
-          source /opt/rh/gcc-toolset-11/enable
-          echo "/opt/rh/gcc-toolset-11/root/usr/bin" >> $GITHUB_PATH
-          echo "CC=/opt/rh/gcc-toolset-11/root/usr/bin/gcc" >> $GITHUB_ENV
-          echo "CXX=/opt/rh/gcc-toolset-11/root/usr/bin/g++" >> $GITHUB_ENV
+          source "/opt/rh/gcc-toolset-${GCC_TOOLSET}/enable"
+          echo "/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin" >> $GITHUB_PATH
+          echo "CC=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/gcc" >> $GITHUB_ENV
+          echo "CXX=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/g++" >> $GITHUB_ENV
           gcc --version
       - name: Install CMake
         # Install under /opt so the subsequent actions/checkout step does
@@ -236,8 +252,8 @@ jobs:
           git init -q "$CCI_DIR"
           git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
-      - name: Export every packages.yml recipe
-        run: python3 ./conan/scripts/export_recipes.py
+      - name: Export every ${{ matrix.vfx_platform }} recipe
+        run: python3 ./conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx_platform }}"
 
       - name: Build ${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}
         run: |
@@ -245,7 +261,7 @@ jobs:
           # "Add MSVC cl.exe to msys2 PATH" step appended to bash_profile.
           # Harmless no-op on Linux/macOS where the file does not exist.
           [ -f ~/.bash_profile ] && source ~/.bash_profile || true
-          python3 ./conan/scripts/conan_install_target.py \
+          python3 ./conan/scripts/conan_install_target.py --vfx-platform "${{ matrix.vfx_platform }}" \
               "${{ matrix.name }}" "${{ matrix.version }}" "${CONAN_PROFILE}"
           conan list "${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}:*"
       - name: Upload all @openrv/* refs built in this cell
@@ -253,7 +269,7 @@ jobs:
         run: |
           upload_fail=0
           CONAN_CMD="${CONAN_EXEC:-conan}"
-          for channel in common vfx2025; do
+          for channel in common ${{ matrix.year_channel }}; do
             pattern="*@openrv/$channel"
             set +e
             output=$("$CONAN_CMD" upload "$pattern" --remote "$REMOTE_NAME" --confirm 2>&1)
@@ -279,21 +295,21 @@ jobs:
   # macOS arm64 - macos-15 native runner, Apple clang, Python 3.11 via setup-python.
   # ---------------------------------------------------------------------------
   macos:
-    name: "macos-arm64: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
+    name: "macos-arm64 ${{ matrix.vfx_platform }}: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
     needs: prepare-matrix
-    if: needs.prepare-matrix.outputs.count_nonwindows != '0' && contains(format(',{0},', inputs.platforms || 'rocky8,macos,windows'), ',macos,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.prepare-matrix.outputs.count_macos != '0' && contains(format(',{0},', inputs.platforms || 'rocky8,macos,windows'), ',macos,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: macos-15
 
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        include: ${{ fromJSON(needs.prepare-matrix.outputs.matrix_nonwindows) }}
+        include: ${{ fromJSON(needs.prepare-matrix.outputs.matrix_macos) }}
 
     env:
       CONAN_LOGIN_USERNAME: ${{ secrets.ARTIFACTORY_USER }}
       CONAN_PASSWORD: ${{ secrets.ARTIFACTORY_TOKEN }}
-      CONAN_PROFILE: arm64_apple_release
+      CONAN_PROFILE: arm64_apple_release_${{ matrix.vfx_suffix }}
       IS_WINDOWS_JOB: "0"
       CCI_DIR: /tmp/cci
       # Matches conan.yml's pattern: actions/setup-python + `pip install
@@ -361,12 +377,12 @@ jobs:
           git init -q "$CCI_DIR"
           git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
-      - name: Export every packages.yml recipe
-        run: python3 ./conan/scripts/export_recipes.py
+      - name: Export every ${{ matrix.vfx_platform }} recipe
+        run: python3 ./conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx_platform }}"
 
       - name: Build ${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}
         run: |
-          python3 ./conan/scripts/conan_install_target.py \
+          python3 ./conan/scripts/conan_install_target.py --vfx-platform "${{ matrix.vfx_platform }}" \
               "${{ matrix.name }}" "${{ matrix.version }}" "${CONAN_PROFILE}"
           "$CONAN_EXEC" list "${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}:*"
       - name: Upload all @openrv/* refs built in this cell
@@ -374,7 +390,7 @@ jobs:
         run: |
           upload_fail=0
           CONAN_CMD="${CONAN_EXEC:-conan}"
-          for channel in common vfx2025; do
+          for channel in common ${{ matrix.year_channel }}; do
             pattern="*@openrv/$channel"
             set +e
             output=$("$CONAN_CMD" upload "$pattern" --remote "$REMOTE_NAME" --confirm 2>&1)
@@ -400,7 +416,7 @@ jobs:
   # Includes the windows_only entry (pcre2).
   # ---------------------------------------------------------------------------
   windows:
-    name: "windows-x86_64: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
+    name: "windows-x86_64 ${{ matrix.vfx_platform }}: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
     needs: prepare-matrix
     if: needs.prepare-matrix.outputs.count_windows != '0' && contains(format(',{0},', inputs.platforms || 'rocky8,macos,windows'), ',windows,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2022
@@ -414,7 +430,7 @@ jobs:
     env:
       CONAN_LOGIN_USERNAME: ${{ secrets.ARTIFACTORY_USER }}
       CONAN_PASSWORD: ${{ secrets.ARTIFACTORY_TOKEN }}
-      CONAN_PROFILE: x86_64_windows
+      CONAN_PROFILE: x86_64_windows_${{ matrix.vfx_suffix }}
       IS_WINDOWS_JOB: "1"
       # Use a native Windows path; mingw Python and MSYS2 bash both
       # agree on drive-letter paths, but disagree on /tmp.
@@ -530,8 +546,8 @@ jobs:
           git init -q "$CCI_DIR"
           git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
-      - name: Export every packages.yml recipe
-        run: python3 ./conan/scripts/export_recipes.py
+      - name: Export every ${{ matrix.vfx_platform }} recipe
+        run: python3 ./conan/scripts/export_recipes.py --vfx-platform "${{ matrix.vfx_platform }}"
 
       - name: Build ${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}
         run: |
@@ -539,7 +555,7 @@ jobs:
           # "Add MSVC cl.exe to msys2 PATH" step appended to bash_profile.
           # Harmless no-op on Linux/macOS where the file does not exist.
           [ -f ~/.bash_profile ] && source ~/.bash_profile || true
-          python3 ./conan/scripts/conan_install_target.py \
+          python3 ./conan/scripts/conan_install_target.py --vfx-platform "${{ matrix.vfx_platform }}" \
               "${{ matrix.name }}" "${{ matrix.version }}" "${CONAN_PROFILE}"
           conan list "${{ matrix.name }}/${{ matrix.version }}@openrv/${{ matrix.channel }}:*"
       - name: Upload all @openrv/* refs built in this cell
@@ -547,7 +563,7 @@ jobs:
         run: |
           upload_fail=0
           CONAN_CMD="${CONAN_EXEC:-conan}"
-          for channel in common vfx2025; do
+          for channel in common ${{ matrix.year_channel }}; do
             pattern="*@openrv/$channel"
             set +e
             output=$("$CONAN_CMD" upload "$pattern" --remote "$REMOTE_NAME" --confirm 2>&1)

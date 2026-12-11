@@ -1,4 +1,4 @@
-include(common)
+include(common_cy2026)
 
 [settings]
 arch=x86_64
@@ -13,5 +13,5 @@ os=Windows
 # Pre-append Python location to MSYS2's PATH environment variable.
 # Using Python from MSYS2 could lead to unnecessary builds of Python packages and the needs of more
 # MSYS2 packages.
-PATH=+(path){{ os.getenv("WIN_PYTHON_DIR", "/c/Python311") }}
+PATH=+(path){{ os.getenv("WIN_PYTHON_DIR", "/c/Python313") }}
 ACLOCAL_PATH={{ os.getenv("ACLOCAL_PATH", "/c/msys64/usr/share/aclocal") }}

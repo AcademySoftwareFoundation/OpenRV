@@ -1,11 +1,11 @@
-include(common)
+include(common_cy2025)
 
-# This a host profile for an arm64 on Apple M1 (Debug).
+# This a host profile for an arm64 on Apple M1.
 # Use that profile for -pr options.
 
 [settings]
 arch=armv8
-build_type=Debug
+build_type=Release
 compiler=apple-clang
 compiler.cppstd=17
 compiler.libcxx=libc++

@@ -1,8 +1,8 @@
-include(common)
+include(common_cy2025)
 
 [settings]
 arch=x86_64
-build_type=Debug
+build_type=Release
 compiler=gcc
 compiler.cppstd=17
 compiler.libcxx=libstdc++11

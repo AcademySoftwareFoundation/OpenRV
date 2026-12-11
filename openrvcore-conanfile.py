@@ -60,21 +60,29 @@ class OpenRVBase:
         self.tool_requires("cmake/3.31.8")
 
     def requirements(self):
-        # Versions and options are read from conan/packages.yml, which is the
-        # single source of truth for the Conan build path. To bump a dep:
-        # edit packages.yml, then run conan/scripts/gen_profile_common.py.
+        # Versions and options are read from conan/packages/common.yml and the
+        # vfx_platform's conan/packages/cyYYYY.yml, the single source of truth
+        # for the Conan build path. To bump a dep: edit those files, then run
+        # conan/scripts/gen_profile_common.py.
         #
         # libtiff is intentionally absent: it is force-built from source in
         # CMake (private headers needed) and excluded from Conan because
         # libtiff 4.6.0 doesn't build against libjpeg-turbo's 12-bit API.
         # openjph/openexr pull it in transitively; disabled via
-        # openjph:with_tiff=False in packages.yml.
+        # openjph:with_tiff=False in common.yml.
         import yaml
 
-        packages_yml = os.path.join(self.recipe_folder, "conan", "packages.yml")
-        pkgs = yaml.safe_load(open(packages_yml))
+        # Mirror of conan/scripts/_common.py:load_packages. Update both sites together.
+        packages_dir = os.path.join(self.recipe_folder, "conan", "packages")
+        year_file = os.path.join(packages_dir, f"{str(self.options.vfx_platform).lower()}.yml")
+        if not os.path.isfile(year_file):
+            raise ConanException(f"No Conan package file for {self.options.vfx_platform}: {year_file}")
+        deps = []
+        for path in (os.path.join(packages_dir, "common.yml"), year_file):
+            with open(path) as f:
+                deps.extend(yaml.safe_load(f)["deps"])
 
-        for dep in pkgs["deps"]:
+        for dep in deps:
             # Mirror of conan/scripts/_common.py:is_active_dep. Conan's
             # recipe sandbox makes importing helper modules fragile, so
             # the rule is duplicated here. Update both sites together.

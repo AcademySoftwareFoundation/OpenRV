@@ -9,6 +9,8 @@ on:
     paths:
       - '.github/workflows/conan.yml'
       - 'openrvcore-conanfile.py'
+      - 'conanfile.py'
+      - 'conan/**'
       - 'cmake/dependencies/**'
 
 env:
@@ -51,6 +53,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # CY2026
+          - os: "ubuntu-latest"
+            rocky-version: "8"
+            image: "amd64/rockylinux:8"
+            arch-type: "x86_64"
+            build-type: "Release"
+            qt-version: "6.8.3"
+            qt-arch: "linux_gcc_64"
+            cmake-version: "3.31.6"
+            python-version: "3.13.9"
+            vfx-platform: "CY2026"
+            gcc-toolset: "14"
+            extra_repo: "powertools"
+            conan-profile: "x86_64_rocky8_cy2026"
+
+          - os: "ubuntu-latest"
+            rocky-version: "9"
+            image: "amd64/rockylinux:9"
+            arch-type: "x86_64"
+            build-type: "Release"
+            qt-version: "6.8.3"
+            qt-arch: "linux_gcc_64"
+            cmake-version: "3.31.6"
+            python-version: "3.13.9"
+            vfx-platform: "CY2026"
+            gcc-toolset: "14"
+            extra_repo: "crb"
+            conan-profile: "x86_64_rocky9_cy2026"
+
           # CY2025
           - os: "ubuntu-latest"
             rocky-version: "8"
@@ -58,23 +89,28 @@ jobs:
             arch-type: "x86_64"
             build-type: "Release"
             qt-version: "6.5.3"
+            qt-arch: "gcc_64"
             cmake-version: "3.31.6"
             python-version: "3.11.8"
             vfx-platform: "CY2025"
+            gcc-toolset: "11"
             extra_repo: "powertools"
-            conan-profile: "x86_64_rocky8"
+            conan-profile: "x86_64_rocky8_cy2025"
 
+          # Rocky 9's system GCC is 11, so no gcc-toolset.
           - os: "ubuntu-latest"
             rocky-version: "9"
             image: "amd64/rockylinux:9"
             arch-type: "x86_64"
             build-type: "Release"
             qt-version: "6.5.3"
+            qt-arch: "gcc_64"
             cmake-version: "3.31.6"
             python-version: "3.11.8"
             vfx-platform: "CY2025"
+            gcc-toolset: ""
             extra_repo: "crb"
-            conan-profile: "x86_64_rocky9"
+            conan-profile: "x86_64_rocky9_cy2025"
             
     steps:
       - name: Display disk space
@@ -108,7 +144,7 @@ jobs:
           dnf groupinstall "Development Tools" -y
           dnf install -y alsa-lib-devel autoconf automake avahi-compat-libdns_sd-devel bison bzip2-devel cmake-gui curl-devel flex gcc gcc-c++ git libXcomposite libXi-devel libaio-devel libffi-devel nasm ncurses-devel nss libtool libxkbcommon libXcomposite libXdamage libXrandr libXtst libXcursor meson openssl-devel patch pulseaudio-libs pulseaudio-libs-glib2 ocl-icd ocl-icd-devel opencl-headers qt5-qtbase-devel readline-devel sqlite-devel systemd-devel tcl-devel tcsh tk-devel yasm zip zlib-devel wget patchelf pcsc-lite libxkbfile perl-IPC-Cmd perl-Digest-SHA
           dnf install -y libX11-devel libXext-devel libXrender-devel libXrandr-devel libXcursor-devel libXi-devel libXxf86vm-devel libxkbcommon-devel
-          dnf install -y xz-devel mesa-libGLU mesa-libGLU-devel
+          dnf install -y xz-devel mesa-libGLU mesa-libGLU-devel libatomic
           if [ "${{ matrix.rocky-version }}" = "9" ]; then \
             dnf install -y mesa-compat-libOSMesa mesa-compat-libOSMesa-devel; \
           else \
@@ -123,17 +159,25 @@ jobs:
 
           cpan FindBin
 
-      - name: Install GCC 11 toolchain for Rocky Linux 8
-        if: ${{ matrix.rocky-version == '8' }}
+      - name: Install GCC ${{ matrix.gcc-toolset }} toolchain
+        if: ${{ matrix.gcc-toolset != '' }}
+        env:
+          GCC_TOOLSET: ${{ matrix.gcc-toolset }}
         run: |
+          # gcc-toolset-13 and later have no -toolchain subpackage, their metapackage installs the compilers
+          toolset_package="gcc-toolset-${GCC_TOOLSET}"
+          if [ "${GCC_TOOLSET}" -lt 13 ]; then
+            toolset_package="${toolset_package}-toolchain"
+          fi
+
           retry_count=0
           max_retries=5
           
           until [ $retry_count -ge $max_retries ]; do
             echo "Attempt $((retry_count + 1)) of $max_retries"
             
-            if dnf install -y gcc-toolset-11-toolchain; then
-              echo "GCC 11 toolchain installed successfully"
+            if dnf install -y ${toolset_package}; then
+              echo "GCC ${GCC_TOOLSET} toolchain installed successfully"
               break
             else
               retry_count=$((retry_count + 1))
@@ -145,17 +189,19 @@ jobs:
           done
           
           if [ $retry_count -ge $max_retries ]; then
-            echo "Failed to install GCC 11 toolchain after $max_retries attempts"
+            echo "Failed to install GCC ${GCC_TOOLSET} toolchain after $max_retries attempts"
             exit 1
           fi
 
-      - name: Enable GCC 11 toolchain for Rocky Linux 8
-        if: ${{ matrix.rocky-version == '8' }}
+      - name: Enable GCC ${{ matrix.gcc-toolset }} toolchain
+        if: ${{ matrix.gcc-toolset != '' }}
+        env:
+          GCC_TOOLSET: ${{ matrix.gcc-toolset }}
         run: |
-          source /opt/rh/gcc-toolset-11/enable
-          echo "/opt/rh/gcc-toolset-11/root/usr/bin" >> $GITHUB_PATH
-          echo "CC=/opt/rh/gcc-toolset-11/root/usr/bin/gcc" >> $GITHUB_ENV
-          echo "CXX=/opt/rh/gcc-toolset-11/root/usr/bin/g++" >> $GITHUB_ENV
+          source /opt/rh/gcc-toolset-${GCC_TOOLSET}/enable
+          echo "/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin" >> $GITHUB_PATH
+          echo "CC=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/gcc" >> $GITHUB_ENV
+          echo "CXX=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin/g++" >> $GITHUB_ENV
           echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> $GITHUB_ENV
           gcc --version
           g++ --version
@@ -212,7 +258,8 @@ jobs:
           version: '${{ matrix.qt-version }}'
           host: 'linux'
           target: 'desktop'
-          arch: 'gcc_64'
+          # Qt 6.7+ names this arch linux_gcc_64. aqt installs both into gcc_64.
+          arch: '${{ matrix.qt-arch }}'
           dir: "${{ github.workspace }}/deps"
           install-deps: 'false'
           modules: ${{ env.ROCKY_QT6_MODULES }}
@@ -322,8 +369,8 @@ jobs:
           echo "CONAN_HOME=$CONAN_HOME_OUTPUT" >> $GITHUB_ENV
 
       - name: Add ASWF Conan remote
-        # Required so conan/profiles/common [replace_requires] can resolve
-        # openssl/*@openrv/vfx2024 from the ASWF JFrog Artifactory.
+        # Required so conan/profiles/common_cyYYYY [replace_requires] can
+        # resolve the @openrv/* refs from the ASWF JFrog Artifactory.
         # Anonymous read; no credentials needed for install. Uses aswftesting
         # (aswf-conan-dev) for now; swap to the 'aswf' production remote
         # once binaries are promoted there.
@@ -334,7 +381,6 @@ jobs:
           $CONAN_EXECUTABLE remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
 
       - name: Export OpenRVCore recipe to Conan's cache
-        if: ${{ matrix.vfx-platform == 'CY2025' }}
         run: |
           export QT_HOME=/__w/OpenRV/OpenRV/deps/Qt/${{ matrix.qt-version}}/gcc_64
           echo "QT_HOME=$QT_HOME" >> $GITHUB_ENV
@@ -342,16 +388,16 @@ jobs:
 
       - name: Build OpenRV dependencies
         # openexr (and every other dep covered by [replace_requires] in
-        # conan/profiles/common) now resolves to @openrv/vfx2024 and is
-        # pulled prebuilt from the ASWF remote on Rocky 8, built on the
-        # matching toolchain. The earlier Rocky 8-specific `--build=openexr/*`
+        # conan/profiles/common_cyYYYY) resolves to @openrv/common or
+        # @openrv/vfxYYYY and is pulled prebuilt from the ASWF remote on
+        # Rocky 8, built on the matching toolchain. The earlier Rocky 8-specific `--build=openexr/*`
         # workaround is no longer needed.
         run: |
           # Rocky 8: force local rebuild of select packages whose Conan Center
           # prebuilts target a newer glibc / libstdc++ than Rocky 8 provides.
           #   - openexr: prebuilt links against a newer libstdc++.so.6 the Rocky 8
           #     system lib (GCC 8) cannot satisfy; forcing local build picks up
-          #     gcc-toolset-11's libstdc++_nonshared.a (no dynamic VERNEED on
+          #     the gcc-toolset's libstdc++_nonshared.a (no dynamic VERNEED on
           #     GLIBCXX_3.4.26+).
           #   - b2: prebuilt requires GLIBC_2.32+ and won't run on Rocky 8 (glibc 2.28),
           #     which fails boost's build step before the toolchain is even invoked.
@@ -362,7 +408,7 @@ jobs:
           if [ "${{ matrix.rocky-version }}" = "8" ]; then
             BUILD_FLAGS="--build=missing --build=openexr/* --build=b2/*"
           fi
-          $CONAN_EXECUTABLE install conanfile.py $BUILD_FLAGS -pr:a ./conan/profiles/x86_64_rocky8
+          $CONAN_EXECUTABLE install conanfile.py $BUILD_FLAGS -pr:a ./conan/profiles/${{ matrix.conan-profile }}
 
       - name: Build OpenRV main executable
         run: |
@@ -532,11 +578,11 @@ jobs:
 
       - name: Build OpenRV dependencies
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan install conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release
+          /Users/runner/Library/Python/3.11/bin/conan install conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release_cy2025
           
       - name: Build OpenRV main executable
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan build conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release
+          /Users/runner/Library/Python/3.11/bin/conan build conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release_cy2025
       
       - name: Tests
         run: |
@@ -808,14 +854,14 @@ jobs:
           # hangs on its first clone with no output until the job times out. find_program searches CMAKE_PROGRAM_PATH before PATH, in every CMake below this
           # one, so this points them all at Git for Windows. PATH itself is left alone: putting Git for Windows first on it broke FFmpeg's build.
           export CMAKE_PROGRAM_PATH="C:/Program Files/Git/cmd"
-          conan install conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
+          conan install conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows_cy2025 -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
         shell: msys2 {0}
 
       - name: Build OpenRV main executable
         run: |
           # Git for Windows for every CMake below this one; see the step above.
           export CMAKE_PROGRAM_PATH="C:/Program Files/Git/cmd"
-          conan build conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
+          conan build conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows_cy2025 -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
         shell: msys2 {0}
 
       - name: Tests
