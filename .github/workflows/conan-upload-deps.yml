@@ -11,13 +11,13 @@ name: Conan Upload Deps
 #
 # Covers every platform in conan.yml's build matrix:
 #
-#   rocky8   - amd64/rockylinux:8 + gcc-toolset-11 (CY2025) or -14 (CY2026)
+#   rocky8   - amd64/rockylinux:8 + gcc-toolset-14 (CY2026)
 #              (profile x86_64_rocky8_cyYYYY)
 #   macos    - macos-15 (arm64) + Apple clang      (profile arm64_apple_release_cyYYYY)
 #   windows  - windows-2022 + MSVC + MSYS2         (profile x86_64_windows_cyYYYY)
 #
-# Linux builds the common deps once per year because its compiler differs
-# per year. macOS and Windows use the same toolchain for every year, so
+# With several years selected, Linux builds the common deps once per year
+# because its compiler can differ per year. macOS and Windows use the same toolchain for every year, so
 # conan/scripts/gen_matrix.py gives them the common deps once, under the
 # newest selected year.
 #
@@ -69,7 +69,7 @@ on:
         required: false
         default: "rocky8,macos,windows"
       vfx_platforms:
-        description: "Comma-separated VFX years, e.g. CY2025,CY2026 (empty = every year in conan/packages/)"
+        description: "Comma-separated VFX years, e.g. CY2026 (empty = every year in conan/packages/)"
         required: false
         default: ""
 
@@ -145,7 +145,7 @@ jobs:
           VFX_PLATFORMS: ${{ inputs.vfx_platforms || '' }}
         run: python3 conan/scripts/gen_matrix.py --vfx-platforms "$VFX_PLATFORMS" --only "$ONLY" >> "$GITHUB_OUTPUT"
   # ---------------------------------------------------------------------------
-  # Rocky Linux 8 - gcc-toolset-11 (CY2025) or -14 (CY2026), Python 3.11 from AppStream.
+  # Rocky Linux 8 - gcc-toolset per VFX year (14 for CY2026), Python 3.11 from AppStream.
   # ---------------------------------------------------------------------------
   rocky8:
     name: "rocky8 ${{ matrix.vfx_platform }}: ${{ matrix.name }}/${{ matrix.version }} -> ${{ inputs.remote || 'aswftesting' }}"
@@ -167,7 +167,7 @@ jobs:
       CONAN_PROFILE: x86_64_rocky8_${{ matrix.vfx_suffix }}
       # gcc-toolset per VFX year; must match compiler.version in CONAN_PROFILE.
       # An unlisted year fails at the install step.
-      GCC_TOOLSET: ${{ matrix.vfx_platform == 'CY2025' && '11' || matrix.vfx_platform == 'CY2026' && '14' || 'unknown-year' }}
+      GCC_TOOLSET: ${{ matrix.vfx_platform == 'CY2026' && '14' || 'unknown-year' }}
       IS_WINDOWS_JOB: "0"
       CCI_DIR: /tmp/cci
 

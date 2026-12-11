@@ -17,7 +17,7 @@ env:
   SKIP_DEPS_CACHE: 'false'
   ROCKY_QT6_MODULES: 'debug_info qt3d qt5compat qtcharts qtconnectivity qtdatavis3d qtgrpc qthttpserver qtimageformats qtlanguageserver qtlocation qtlottie qtmultimedia qtnetworkauth qtpdf qtpositioning qtquick3d qtquick3dphysics qtquickeffectmaker qtquicktimeline qtremoteobjects qtscxml qtsensors qtserialbus qtserialport qtshadertools qtspeech qtvirtualkeyboard qtwaylandcompositor qtwebchannel qtwebengine qtwebsockets qtwebview'
   ROCKY_QT6_ARCHIVES: 'icu qtbase qtdeclarative qtsvg qttools qttranslations qtwayland'
-  MACOX_X86_64_QT6_MODULES: 'debug_info qt3d qt5compat qtcharts qtconnectivity qtdatavis3d qtgrpc qthttpserver qtimageformats qtlanguageserver qtlocation qtlottie qtmultimedia qtnetworkauth qtpdf qtpositioning qtquick3d qtquick3dphysics qtquickeffectmaker qtquicktimeline qtremoteobjects qtscxml qtsensors qtserialbus qtserialport qtshadertools qtspeech qtvirtualkeyboard qtwebchannel qtwebengine qtwebsockets qtwebview'
+  MACOX_X86_64_QT6_MODULES: 'qt3d qt5compat qtcharts qtconnectivity qtdatavis3d qtgrpc qthttpserver qtimageformats qtlanguageserver qtlocation qtlottie qtmultimedia qtnetworkauth qtpdf qtpositioning qtquick3d qtquick3dphysics qtquickeffectmaker qtquicktimeline qtremoteobjects qtscxml qtsensors qtserialbus qtserialport qtshadertools qtspeech qtvirtualkeyboard qtwebchannel qtwebengine qtwebsockets qtwebview'
   MACOX_X86_64_QT6_ARCHIVES: 'qtbase qtdeclarative qtsvg qttools qttranslations'
   WINDOWS_QT6_MODULES: 'debug_info qt3d qt5compat qtactiveqt qtcharts qtconnectivity qtdatavis3d qtgrpc qthttpserver qtimageformats qtlanguageserver qtlocation qtlottie qtmultimedia qtnetworkauth qtpdf qtpositioning qtquick3d qtquick3dphysics qtquickeffectmaker qtquicktimeline qtremoteobjects qtscxml qtsensors qtserialbus qtserialport qtshadertools qtspeech qtvirtualkeyboard qtwebchannel qtwebengine qtwebsockets qtwebview'
   WINDOWS_QT6_ARCHIVES: 'd3dcompiler_47 opengl32sw qtbase qtdeclarative qtsvg qttools qttranslations'
@@ -81,36 +81,6 @@ jobs:
             gcc-toolset: "14"
             extra_repo: "crb"
             conan-profile: "x86_64_rocky9_cy2026"
-
-          # CY2025
-          - os: "ubuntu-latest"
-            rocky-version: "8"
-            image: "amd64/rockylinux:8"
-            arch-type: "x86_64"
-            build-type: "Release"
-            qt-version: "6.5.3"
-            qt-arch: "gcc_64"
-            cmake-version: "3.31.6"
-            python-version: "3.11.8"
-            vfx-platform: "CY2025"
-            gcc-toolset: "11"
-            extra_repo: "powertools"
-            conan-profile: "x86_64_rocky8_cy2025"
-
-          # Rocky 9's system GCC is 11, so no gcc-toolset.
-          - os: "ubuntu-latest"
-            rocky-version: "9"
-            image: "amd64/rockylinux:9"
-            arch-type: "x86_64"
-            build-type: "Release"
-            qt-version: "6.5.3"
-            qt-arch: "gcc_64"
-            cmake-version: "3.31.6"
-            python-version: "3.11.8"
-            vfx-platform: "CY2025"
-            gcc-toolset: ""
-            extra_repo: "crb"
-            conan-profile: "x86_64_rocky9_cy2025"
             
     steps:
       - name: Display disk space
@@ -441,23 +411,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # VFX2024
-          #- os: "macos-13"
-            #arch-type: "x86_64"
-            #build-type: "Release"
-            #qt-version: "6.5.3"
-            #qt-version-short: "6.5"
-            #python-version: "3.11"
-            #cmake-version: "3.31.6"
-            #vfx-platform: "CY2025"
           - os: "macos-15"
             arch-type: "arm64"
             build-type: "Release"
-            qt-version: "6.5.3"
-            qt-version-short: "6.5"
-            python-version: "3.11"
+            qt-version: "6.8.3"
+            qt-version-short: "6.8"
+            python-version: "3.13"
             cmake-version: "3.31.6"
-            vfx-platform: "CY2025"
+            vfx-platform: "CY2026"
+            conan-profile: "arm64_apple_release_cy2026"
 
     steps:
       - name: Check if it is a schedule job
@@ -563,26 +525,25 @@ jobs:
           echo "QT_HOME=${{ github.workspace }}/deps/Qt/${{ matrix.qt-version }}/macos" >> $GITHUB_ENV
 
       - name: Set Conan Home Path
-        run: echo "CONAN_HOME=$(/Users/runner/Library/Python/3.11/bin/conan config home)" >> $GITHUB_ENV
+        run: echo "CONAN_HOME=$(/Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan config home)" >> $GITHUB_ENV
 
       - name: Add ASWF Conan remote
         # See conan.yml Rocky step of the same name for rationale.
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan remote remove aswftesting 2>/dev/null || true
-          /Users/runner/Library/Python/3.11/bin/conan remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
+          /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan remote remove aswftesting 2>/dev/null || true
+          /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan remote add aswftesting https://linuxfoundation.jfrog.io/artifactory/api/conan/aswf-conan-dev --index 0
 
       - name: Export OpenRVCore recipe
-        if: ${{ matrix.vfx-platform == 'CY2025' }}
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan export openrvcore-conanfile.py
+          /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan export openrvcore-conanfile.py
 
       - name: Build OpenRV dependencies
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan install conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release_cy2025
+          /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan install conanfile.py --build=missing -pr:a ./conan/profiles/${{ matrix.conan-profile }}
           
       - name: Build OpenRV main executable
         run: |
-          /Users/runner/Library/Python/3.11/bin/conan build conanfile.py --build=missing -pr:a ./conan/profiles/arm64_apple_release_cy2025
+          /Users/runner/Library/Python/${{ matrix.python-version }}/bin/conan build conanfile.py --build=missing -pr:a ./conan/profiles/${{ matrix.conan-profile }}
       
       - name: Tests
         run: |
@@ -616,16 +577,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # VFX2024
           - os: "windows-2022"
             arch-type: "x86_64"
             build-type: "Release"
-            qt-version: "6.5.3"
-            python-version: "3.11"
+            qt-version: "6.8.3"
+            qt-arch: "msvc2022_64"
+            python-version: "3.13"
             cmake-version: "3.31.6"
-            vfx-platform: "CY2025"
+            vfx-platform: "CY2026"
             msvc-component: "14.40.17.10.x86.x64"
             msvc-compiler: "14.40.33807"
+            conan-profile: "x86_64_windows_cy2026"
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -763,7 +725,7 @@ jobs:
           version: '${{ matrix.qt-version }}'
           host: 'windows'
           target: 'desktop'
-          arch: 'win64_msvc2019_64'
+          arch: 'win64_${{ matrix.qt-arch }}'
           dir: "c:/"
           install-deps: 'false'
           modules: ${{ env.WINDOWS_QT6_MODULES }}
@@ -799,7 +761,7 @@ jobs:
 
       - name: Set QT_HOME
         run: |
-          echo "export QT_HOME=c:/Qt/${{ matrix.qt-version }}/msvc2019_64" >> ~/.bash_profile
+          echo "export QT_HOME=c:/Qt/${{ matrix.qt-version }}/${{ matrix.qt-arch }}" >> ~/.bash_profile
         shell: msys2 {0}
 
       - name: Setup PKG_CONFIG_PATH for Windows builds
@@ -825,7 +787,6 @@ jobs:
         shell: msys2 {0}
 
       - name: Export OpenRVCore recipe
-        if: ${{ matrix.vfx-platform == 'CY2025' }}
         run: |
           conan export openrvcore-conanfile.py
         shell: msys2 {0}
@@ -854,14 +815,14 @@ jobs:
           # hangs on its first clone with no output until the job times out. find_program searches CMAKE_PROGRAM_PATH before PATH, in every CMake below this
           # one, so this points them all at Git for Windows. PATH itself is left alone: putting Git for Windows first on it broke FFmpeg's build.
           export CMAKE_PROGRAM_PATH="C:/Program Files/Git/cmd"
-          conan install conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows_cy2025 -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
+          conan install conanfile.py --build=missing -pr:a ./conan/profiles/${{ matrix.conan-profile }} -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
         shell: msys2 {0}
 
       - name: Build OpenRV main executable
         run: |
           # Git for Windows for every CMake below this one; see the step above.
           export CMAKE_PROGRAM_PATH="C:/Program Files/Git/cmd"
-          conan build conanfile.py --build=missing -pr:a ./conan/profiles/x86_64_windows_cy2025 -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
+          conan build conanfile.py --build=missing -pr:a ./conan/profiles/${{ matrix.conan-profile }} -c tools.microsoft.bash:path="$(cygpath -m '${{ steps.msys2.outputs.msys2-location }}')/usr/bin/bash.exe" -c tools.microsoft.bash:subsystem=msys2
         shell: msys2 {0}
 
       - name: Tests

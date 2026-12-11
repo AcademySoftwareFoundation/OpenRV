@@ -10,7 +10,7 @@ class OpenRVRecipe(ConanFile):
     settings = "os", "compiler", "build_type", "arch"
 
     options = {
-        "vfx_platform": ["CY2025", "CY2026"],
+        "vfx_platform": ["CY2026"],
     }
     default_options = {
         "vfx_platform": "CY2026",

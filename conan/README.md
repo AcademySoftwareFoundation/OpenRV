@@ -19,28 +19,24 @@ Dependencies **not** managed by Conan (built from source or found from the syste
 conan/
 ├── packages/
 │   ├── common.yml                # Deps that do not change with the VFX year (@openrv/common)
-│   ├── cy2025.yml                # CY2025 deps (@openrv/vfx2025)
 │   └── cy2026.yml                # CY2026 deps (@openrv/vfx2026)
 ├── profiles/
-│   ├── common_cy2025             # Generated: [replace_requires] + vfx_platform for CY2025
 │   ├── common_cy2026             # Generated: [replace_requires] + vfx_platform for CY2026
-│   ├── arm64_apple_{release,debug}_cy2025    # macOS ARM64
-│   ├── arm64_apple_{release,debug}_cy2026
-│   ├── x86_64_rocky8_cy2025[_debug]          # Linux Rocky 8, GCC 11 (gcc-toolset-11)
+│   ├── arm64_apple_{release,debug}_cy2026    # macOS ARM64
 │   ├── x86_64_rocky8_cy2026[_debug]          # Linux Rocky 8, GCC 14 (gcc-toolset-14)
-│   ├── x86_64_rocky9_cy2025[_debug]          # Linux Rocky 9, GCC 11 (system)
 │   ├── x86_64_rocky9_cy2026[_debug]          # Linux Rocky 9, GCC 14 (gcc-toolset-14)
-│   ├── x86_64_windows_cy2025[_debug]         # Windows x64
-│   └── x86_64_windows_cy2026[_debug]
+│   └── x86_64_windows_cy2026[_debug]         # Windows x64
 ├── scripts/                      # Generators, validators and CI helpers
 └── README.md
 ```
 
 ## VFX Reference Platform years
 
-`main` supports the current and the previous VFX year, CY2026 and CY2025 today.
-Every platform profile ends in the year it builds and includes that year's
-generated `common_cyYYYY` profile. That profile:
+The Conan path on `main` supports the latest VFX year only, CY2026 today. The
+layout supports several years at once: each year has its own package file,
+generated profile and platform profiles, and the scripts and upload workflow
+handle every year present. Every platform profile ends in the year it builds
+and includes that year's generated `common_cyYYYY` profile. That profile:
 
 - redirects every Conan-managed dep to `<name>/<version>@openrv/common` or
   `@openrv/vfxYYYY` with `[replace_requires]`, and
@@ -62,7 +58,7 @@ while `[replace_requires]` redirects to the other's.
 4. Add the year to the `vfx_platform` option in `conanfile.py`, the
    gcc-toolset mapping in `.github/workflows/conan-upload-deps.yml`, and the
    matrix in `.github/workflows/conan.yml`.
-5. To retire the oldest year, delete its `cyYYYY.yml`, its profiles and its
+5. To retire a year, delete its `cyYYYY.yml`, its profiles and its
    `common_cyYYYY`, and remove it from the same three places.
 
 ## Quick Start
@@ -71,8 +67,8 @@ while `[replace_requires]` redirects to the other's.
 
 - Conan 2.x (`pip install conan>=2.0`)
 - CMake 3.24+
-- Qt for the year you build: 6.8.3 for CY2026, 6.5.3 for CY2025 (set the `QT_HOME` environment variable)
-- **Windows only:** Python 3.x on the system PATH, or set `WIN_PYTHON_DIR` to its MSYS2-style path (default: `/c/Python313` for CY2026, `/c/Python311` for CY2025)
+- Qt 6.8.3 for CY2026 (set the `QT_HOME` environment variable)
+- **Windows only:** Python 3.x on the system PATH, or set `WIN_PYTHON_DIR` to its MSYS2-style path (default: `/c/Python313`)
 
 ### Build
 

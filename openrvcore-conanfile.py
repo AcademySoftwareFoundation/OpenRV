@@ -122,16 +122,16 @@ class OpenRVBase:
             tc = CMakeToolchain(self)
 
         # Qt location: use QT_HOME env var, fall back to conventional paths.
-        qt_version = os.getenv("QT_VERSION", "6.5.3")
+        qt_version = os.getenv("QT_VERSION", "6.8.3")
         qt_home = os.getenv("QT_HOME")
 
         if not qt_home:
             # Build platform-specific default path
             if self.settings.os == "Windows":
-                qt_home = f"c:/Qt/{qt_version}/msvc2019_64"
+                qt_home = f"c:/Qt/{qt_version}/msvc2022_64"
             else:
                 home = os.getenv("HOME", "")
-                qt_dir = os.path.join(home, "Qt6.5.3", qt_version)
+                qt_dir = os.path.join(home, f"Qt{qt_version}", qt_version)
                 if self.settings.os == "Linux":
                     qt_home = os.path.join(qt_dir, "gcc_64")
                 elif self.settings.os == "Macos":
