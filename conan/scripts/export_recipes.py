@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Export every recipe declared in conan/packages.yml into the local Conan cache.
 
-Each recipe is exported from the cloned conan-center-index (CCI_DIR env var)
+Each recipe is exported from a conan-center-index repo (CCI_DIR env var)
 under @openrv/<channel> so that replace_requires in conan/profiles/common can
 resolve transitive deps locally during the build step. Every dep is exported
 from its cci_ref commit, never from the clone's checked-out commit.
 
 Environment variables:
-    CCI_DIR    - Path to the cloned conan-center-index repo (required).
+    CCI_DIR    - Path to a conan-center-index repo with an "origin" remote (required).
     CONAN_EXEC - Full path to the conan binary (optional; defaults to "conan").
 """
 

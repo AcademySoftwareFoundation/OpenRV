@@ -228,8 +228,13 @@ jobs:
       - name: Detect default Conan profile
         run: conan profile detect --force
 
-      - name: Clone conan-center-index
-        run: git clone --depth 1 --branch master https://github.com/conan-io/conan-center-index.git "$CCI_DIR"
+      - name: Create conan-center-index repo
+        # Every recipe is fetched at its pinned cci_ref by export_recipes.py, so
+        # no master checkout is needed. Starting without a .git/shallow file
+        # also leaves nothing for another process to rewrite during that fetch.
+        run: |
+          git init -q "$CCI_DIR"
+          git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
       - name: Export every packages.yml recipe
         run: python3 ./conan/scripts/export_recipes.py
@@ -348,8 +353,13 @@ jobs:
       - name: Detect default Conan profile
         run: |
           "$CONAN_EXEC" profile detect --force
-      - name: Clone conan-center-index
-        run: git clone --depth 1 --branch master https://github.com/conan-io/conan-center-index.git "$CCI_DIR"
+      - name: Create conan-center-index repo
+        # Every recipe is fetched at its pinned cci_ref by export_recipes.py, so
+        # no master checkout is needed. Starting without a .git/shallow file
+        # also leaves nothing for another process to rewrite during that fetch.
+        run: |
+          git init -q "$CCI_DIR"
+          git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
       - name: Export every packages.yml recipe
         run: python3 ./conan/scripts/export_recipes.py
@@ -512,8 +522,13 @@ jobs:
       - name: Detect default Conan profile
         run: conan profile detect --force
 
-      - name: Clone conan-center-index
-        run: git clone --depth 1 --branch master https://github.com/conan-io/conan-center-index.git "$CCI_DIR"
+      - name: Create conan-center-index repo
+        # Every recipe is fetched at its pinned cci_ref by export_recipes.py, so
+        # no master checkout is needed. Starting without a .git/shallow file
+        # also leaves nothing for another process to rewrite during that fetch.
+        run: |
+          git init -q "$CCI_DIR"
+          git -C "$CCI_DIR" remote add origin https://github.com/conan-io/conan-center-index.git
 
       - name: Export every packages.yml recipe
         run: python3 ./conan/scripts/export_recipes.py
