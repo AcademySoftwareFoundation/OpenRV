@@ -382,12 +382,15 @@ jobs:
           #     GLIBCXX_3.4.26+).
           #   - b2: prebuilt requires GLIBC_2.32+ and won't run on Rocky 8 (glibc 2.28),
           #     which fails boost's build step before the toolchain is even invoked.
+          #   - meson, nasm: same glibc problem for deps built from source (nasm
+          #     needs GLIBC_2.33+ for libjpeg-turbo's SIMD code). Matches
+          #     conan_install_target.py in conan-upload-deps.yml.
           # TODO: drop these workarounds once we're consuming Conan packages from
           # the ASWF Conan registry (or a GitHub-cached Conan store) built on a
           # Rocky 8 / VFX Reference Platform compatible base.
           BUILD_FLAGS="--build=missing"
           if [ "${{ matrix.rocky-version }}" = "8" ]; then
-            BUILD_FLAGS="--build=missing --build=openexr/* --build=b2/*"
+            BUILD_FLAGS="--build=missing --build=openexr/* --build=b2/* --build=meson/* --build=nasm/*"
           fi
           $CONAN_EXECUTABLE install conanfile.py $BUILD_FLAGS -pr:a ./conan/profiles/${{ matrix.conan-profile }}
 
