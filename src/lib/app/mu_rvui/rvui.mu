@@ -2183,7 +2183,11 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
 {
     State state = data();
 
-    let dp = event.pointer() - event.reference(),
+    let devicePixelRatio = devicePixelRatio();
+    let pointer   = event.pointer() * devicePixelRatio,
+        reference = event.reference() * devicePixelRatio;
+
+    let dp = pointer - reference,
         d  = event.domain(),
         ds = state.downScale,
         m  = abs(dp.x / d.x) * ds * 2.0,
@@ -2196,7 +2200,7 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
                        float(viewSize().y - ms[2] - ms[3])/2.0 + float(ms[3]));
 
     let normalizer = math.max(float(viewSize().y - ms[2] - ms[3]), 0.01),
-        focus      = (center - event.reference())/(ds*normalizer),
+        focus      = (center - reference)/(ds*normalizer),
         diff       = (focus/ds - focus/ns)*ds + state.downPoint;
 
     setScale(ns);
@@ -4463,18 +4467,64 @@ global let enterFrame = startTextEntryMode(\: (string;) {"Go To Frame: ";}, goto
     }
 }
 
+\: exceptionMessage (string; exception error)
+{
+    // string(error) gives 'exception: "<message>"', with the message quoted and its quotes escaped (backslashes, as in
+    // Windows paths, are left alone). Mu exceptions have no accessor for the raw message, so undo that formatting.
+    let prefix = "exception: \"";
+    string text = string(error);
+
+    if (text.size() > prefix.size() && text.substr(0, prefix.size()) == prefix)
+    {
+        let messageLength = text.size() - prefix.size() - 1;
+        // substr treats a length of 0 as "to the end", so handle the empty message explicitly.
+        text = if messageLength > 0 then text.substr(prefix.size(), messageLength) else "";
+    }
+
+    return regex.replace("\\\\\"", text, "\"");
+}
+
 \: exportFrame (void; Event ev, (void;string) outputFunc)
 {
     State state = data();
+    string filename;
 
     try
     {
-        string f = saveFileDialog(false);
-        outputFunc(f);
+        filename = saveFileDialog(false);
     }
     catch (...)
     {
         displayFeedback("Cancelled");
+        return;
+    }
+
+    // saveFileDialog returns an empty name when the user declines to overwrite or to save to an unwritable location.
+    if (filename eq nil || filename == "")
+    {
+        displayFeedback("Cancelled");
+        return;
+    }
+
+    try
+    {
+        outputFunc(filename);
+    }
+    catch (exception writeError)
+    {
+        alertPanel(true, // associated panel (sheet on OSX)
+                   ErrorAlert,
+                   "ERROR: Unable to export the frame",
+                   exceptionMessage(writeError),
+                   "OK", nil, nil);
+    }
+    catch (...)
+    {
+        alertPanel(true, // associated panel (sheet on OSX)
+                   ErrorAlert,
+                   "ERROR: Unable to export the frame",
+                   "Writing \"%s\" failed." % filename,
+                   "OK", nil, nil);
     }
 }
 

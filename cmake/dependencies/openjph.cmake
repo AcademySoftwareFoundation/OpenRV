@@ -9,12 +9,6 @@
 #
 
 RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_OPENJPH" "${RV_DEPS_OPENJPH_VERSION}" "make" "")
-IF(RV_TARGET_LINUX)
-  # Overriding _lib_dir created in 'RV_CREATE_STANDARD_DEPS_VARIABLES' since this CMake-based project isn't using lib64
-  SET(_lib_dir
-      ${_install_dir}/lib
-  )
-ENDIF()
 
 # OpenJPH ships CMake CONFIG files (openjph-config.cmake). CONFIG creates target `openjph` (not namespaced). Fall back to pkg-config.
 RV_FIND_DEPENDENCY(
@@ -40,11 +34,11 @@ SET(_download_hash
 # Shared naming logic (used by both build and found paths)
 IF(RV_TARGET_WINDOWS)
   RV_MAKE_STANDARD_LIB_NAME("openjph.${_version_major}.${_version_minor}" "${RV_DEPS_OPENJPH_VERSION}" "SHARED" "")
-  SET(_libname
+  SET(_implibname
       "openjph.${_version_major}.${_version_minor}.lib"
   )
   SET(_implibpath
-      ${_lib_dir}/${_libname}
+      ${_lib_dir}/${_implibname}
   )
 ELSE()
   RV_MAKE_STANDARD_LIB_NAME("openjph" "${RV_DEPS_OPENJPH_VERSION}" "SHARED" "")

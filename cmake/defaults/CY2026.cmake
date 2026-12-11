@@ -83,10 +83,10 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2026")
 
   # OpenSSL https://github.com/openssl/openssl
   SET(RV_DEPS_OPENSSL_VERSION
-      "3.6.0"
+      "3.5.10"
   )
   SET(RV_DEPS_OPENSSL_HASH
-      "77ab78417082f22a2ce809898bd44da0"
+      "ebbfe2ff0ac92e8e87f6f493009c1e95"
   )
   SET(RV_DEPS_OPENSSL_VERSION_DOT
       ".3"

@@ -102,7 +102,7 @@ cmake --build _build_debug --target main_executable
 | boost | 1.82.0 | Yes | Pinned revision for reproducibility |
 | imath | 3.2.1 | Yes | |
 | openexr | 3.2.5 | Yes | CY2024 aligned |
-| openssl | 3.5.0 | Yes | Overridden via `replace_requires` in profiles |
+| openssl | 3.5.10 | Yes | Overridden via `replace_requires` in profiles |
 | dav1d | 1.5.3 | Yes | AV1 codec |
 | libjpeg-turbo | 2.1.4 | Yes | Replaces libjpeg via `replace_requires` |
 | libpng | 1.6.55 | Yes | |
@@ -117,7 +117,7 @@ cmake --build _build_debug --target main_executable
 
 The `common` profile is included by all platform profiles and contains:
 
-- `openssl/*: openssl/3.5.0` (overrides transitive OpenSSL versions)
+- `openssl/*: openssl/3.5.10` (overrides transitive OpenSSL versions)
 - `libjpeg/*: libjpeg-turbo/2.1.4` (replaces libjpeg with libjpeg-turbo globally)
 
 All profiles set `compiler.cppstd=17` and `compiler.libcxx=libc++` (macOS) or equivalent.
