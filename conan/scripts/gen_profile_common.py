@@ -46,6 +46,11 @@ def build_profile(vfx_platform: str) -> str:
         "# Selects the matching package file in openrvcore-conanfile.py.",
         f"openrv/*:vfx_platform={vfx_platform}",
         "",
+        "[buildenv]",
+        "# CMake 4 rejects projects whose cmake_minimum_required is below 3.5, such as",
+        "# libjpeg-turbo 2.1.4. CMake 3 ignores this variable.",
+        "CMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "",
         "[replace_requires]",
     ]
     for dep in load_packages(vfx_platform)["deps"]:
