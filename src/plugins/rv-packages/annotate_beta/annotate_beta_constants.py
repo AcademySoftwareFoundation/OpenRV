@@ -38,9 +38,9 @@ PEN_BRUSH = "pen"
 BRUSH_DISPLAY_NAMES = {
     "pen": "Pen",
     "pencil": "Pencil",
-    "coarse_watercolor": "Watercolor",
     "camo": "Camo",
     "charcoal": "Charcoal",
+    "coarse_watercolor": "Watercolor",
     "hr": "HR",
 }
 
