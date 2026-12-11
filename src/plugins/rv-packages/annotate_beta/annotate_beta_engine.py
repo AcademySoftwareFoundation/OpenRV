@@ -1,33 +1,29 @@
 # Copyright (c) 2025 Autodesk, Inc. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import itertools
 import math
-import os
-import uuid
+import time
+from collections.abc import Iterable
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from enum import IntFlag
+from functools import partial
+from typing import NamedTuple
 
-from rv import commands
+from PySide6 import QtCore, QtGui
+from rv import commands, extra_commands
 
-from annotate_beta_widget import (
-    TOOL_PEN,
-    TOOL_AIRBRUSH,
-    TOOL_ERASER,
-    TOOL_RECT,
-    TOOL_CIRCLE,
-    TOOL_ARROW,
-    TOOL_LINE,
-    TOOL_TEXT,
-)
-
-_SHAPE_TOOLS = {TOOL_RECT, TOOL_CIRCLE, TOOL_ARROW, TOOL_LINE}
-_DRAWING_TOOLS = _SHAPE_TOOLS | {TOOL_TEXT, TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER}
-
-TABLE_NAME = "annotate_beta_shape"
+import annotate_beta_constants as constants
+import annotate_beta_history as history
+import annotate_beta_paint as paint
+from annotate_beta_types import PaintComponent, PaintFrame
 
 _PREFIX = {
-    TOOL_RECT: "rect",
-    TOOL_CIRCLE: "ellipse",
-    TOOL_ARROW: "arrow",
-    TOOL_LINE: "line",
+    constants.Tool.RECT: "rect",
+    constants.Tool.CIRCLE: "ellipse",
+    constants.Tool.ARROW: "arrow",
+    constants.Tool.LINE: "line",
 }
 
 _SIZE_SCALE = 1.0 / 10000.0
@@ -36,72 +32,141 @@ _SIZE_SCALE = 1.0 / 10000.0
 # Slider 1→100 maps linearly to 0.001→0.024 in normalized image-space units.
 _PEN_WIDTH_MIN = 0.001
 _PEN_WIDTH_MAX = 0.024
-_PEN_SLIDER_MIN = 1
-_PEN_SLIDER_MAX = 100
 
-_SIZE_MIN = 0.001
+# Minimum spacing between recorded stroke points, as a fraction of stroke width.
+# Matches the splat smoothing interval in PaintIPNode::compilePenComponent, so
+# closer points only pile up as overlapping airbrush splats.
+_PEN_MIN_POINT_SPACING = 0.25
 
-# Base WCS fractions for each font size tier (desired px at zoom=1 / 1080).
-# Multiplied by _screen_scale() at draw time — identical to how stroke
-# border_width uses _SIZE_SCALE * _screen_scale(). This gives:
-#   - constant initial screen size regardless of zoom (draw-time compensation)
+_BORDER_WIDTH_MIN = 0.001
+
+# Shift bit of event.modifiers() (TwkApp ModifierEvent::Shift).
+_SHIFT_MODIFIER = 1 << 0
+
+# Font sizes are desired px at zoom=1 over this reference height. The WCS size
+# is multiplied by _screen_scale() when the text is created, so:
+#   - new text has the same initial screen size regardless of zoom
 #   - existing text scales with the image as you zoom in (fixed WCS stored)
-_FONT_SIZE_WCS_BASE = {"small": 24.0 / 1080.0, "medium": 48.0 / 1080.0, "large": 72.0 / 1080.0}
+_FONT_SIZE_REFERENCE_HEIGHT = 1080.0
 
-# US keyboard shift-symbol mapping used for text input
-_SHIFT_MAP = {
-    "1": "!",
-    "2": "@",
-    "3": "#",
-    "4": "$",
-    "5": "%",
-    "6": "^",
-    "7": "&",
-    "8": "*",
-    "9": "(",
-    "0": ")",
-    "-": "_",
-    "=": "+",
-    "[": "{",
-    "]": "}",
-    "\\": "|",
-    ";": ":",
-    "'": '"',
-    ",": "<",
-    ".": ">",
-    "/": "?",
-    "`": "~",
-}
+
+class TextStyle(IntFlag):
+    """Bold/italic/underline bits of a text run. Values match PaintIPNode::TextRunFlags."""
+
+    BOLD = 1 << 0
+    ITALIC = 1 << 1
+    UNDERLINE = 1 << 2
+
+
+def _text_style(bold: bool, italic: bool, underline: bool) -> TextStyle:
+    style = TextStyle(0)
+    for flag, enabled in ((TextStyle.BOLD, bold), (TextStyle.ITALIC, italic), (TextStyle.UNDERLINE, underline)):
+        if enabled:
+            style |= flag
+    return style
+
+
+def _style_format(style: TextStyle, enabled: bool) -> QtGui.QTextCharFormat:
+    """Char format that turns one style on or off."""
+    char_format = QtGui.QTextCharFormat()
+    match style:
+        case TextStyle.BOLD:
+            char_format.setFontWeight(QtGui.QFont.Weight.Bold if enabled else QtGui.QFont.Weight.Normal)
+        case TextStyle.ITALIC:
+            char_format.setFontItalic(enabled)
+        case TextStyle.UNDERLINE:
+            char_format.setFontUnderline(enabled)
+    return char_format
+
+
+class _Vec2(NamedTuple):
+    x: float
+    y: float
+
+
+@dataclass(frozen=True)
+class AvailableActions:
+    can_undo: bool = False
+    can_redo: bool = False
+    can_clear_frame: bool = False
+    can_clear_all_frames: bool = False
+
+
+@dataclass
+class ToolState:
+    """Style remembered separately for each tool."""
+
+    color: object  # QtGui.QColor
+    size: int = constants.DEFAULT_SIZE
+    opacity: int = constants.DEFAULT_OPACITY
+    color_modifier: constants.ColorModifier = constants.ColorModifier.NORMAL
+    filled: bool = False
+
+
+@dataclass
+class DrawSettings:
+    """Drawing state owned by the mode and read by the engine at draw time."""
+
+    tool_states: dict
+    tool: constants.Tool = constants.Tool.PEN
+    eraser_brush: constants.EraserBrush = constants.EraserBrush.HARD
+    brush_name: str = constants.PEN_BRUSH
+    brush_values: dict[constants.BrushSetting, float] = field(default_factory=dict)
+    font_family: str = constants.DEFAULT_FONT_FAMILY
+    font_size: int = constants.DEFAULT_FONT_SIZE
+    font_bold: bool = False
+    font_italic: bool = False
+    font_underline: bool = False
+    store_on_source: bool = False
+    auto_mark: bool = False
+    sync_whole_strokes: bool = False  # True = batch stroke; False = send each point live
+    scale_brush: bool = True
+
+    @property
+    def tool_state(self):
+        return self.tool_states[self.tool]
 
 
 class AnnotateDrawEngine:
-    def __init__(self, mode):
-        self._mode = mode
+    # Pixel size of the editing document's font. Layout scales with the font size, so the
+    # document maps to the rendered text by _TEXT_EDIT_PIXEL_SIZE / font size per WCS unit.
+    _TEXT_EDIT_PIXEL_SIZE = 100
+
+    def __init__(self, settings, on_history_changed, on_draw_started, on_eyedropper):
+        self._settings = settings
+        self._on_history_changed = on_history_changed
+        self._on_draw_started = on_draw_started
+        self._on_eyedropper = on_eyedropper
+
+        self.preferred_paint_node = ""  # Paint node set by external packages via set-current-annotate-mode-node
+        self._visible_frames: set[PaintFrame] = set()
 
         # Shape drag state
         self._anchor = None
-        self._last_pei = None
-        self._current_shape = None
-        self._current_node = None
-        self._current_frame = None
+        self._last_image_point = None
+        self._current_shape: PaintComponent | None = None
         self._shape_type = None
         self._shape_active = False
-        self._shift_transition = False
         self._constraint_angle = None
 
         # Text editing state
         self._text_active = False
-        self._text_buffer = ""
-        self._text_node = None  # full property path — None until first char typed
-        self._text_anchor = None  # _Vec2 position recorded on pointer-push
-        self._text_paint_node = None
-        self._text_frame = None
+        self._text_document: QtGui.QTextDocument | None = None
+        self._text_cursor: QtGui.QTextCursor | None = None
+        self._text_origin: _Vec2 | None = None  # image-space anchor of the active text box
+        self._text_font_size = 0.0  # WCS font size of the active text box
+        self._text_depth_limit: float | None = None  # document pixels from the first baseline to the image bottom
+        self._text_wrap_width = 0.0  # WCS line width of the active text box, 0 for no wrapping
+        self._text_selecting = False  # True while the pointer drags a selection
+        self._text_double_click_time: float | None = None  # time.monotonic() of the last word-selecting double click
+        self._text_base_style = TextStyle(0)  # toolbar style of the active text box
+        self._text_component: PaintComponent | None = None
+        self._text_registered = False
 
         # Pen/eraser stroke state
-        self._pen_stroke = None  # current stroke node name (set on push, cleared on release)
-        self._pen_paint_node = None
-        self._pen_frame = None
-        self._pen_stroke_width = 0.0  # constant width for the active stroke, used per-drag insert
+        self._pen_stroke: PaintComponent | None = None  # set on push, cleared on release
+        self._pen_stroke_width = 0.0  # base width for the active stroke, scaled by pressure per point
+        self._pen_last_point = None  # last point recorded into the active stroke
         # True while the physical eraser end of a Wacom stylus is in use; forces erase
         # mode regardless of the selected tool.
         self._stylus_erasing = False
@@ -111,56 +176,118 @@ class AnnotateDrawEngine:
         # screen-constant across different zoom levels and image aspect ratios.
         self._current_source_name = None
 
-        # Undo/redo stacks — each entry: (paint_node, frame, node_name)
-        # node_name is the full prop path prefix, e.g. "RVPaint_1.rect:3:42:host_123"
-        self._undo_stack = []  # list of (paint_node, frame, node_name)
-        self._redo_stack = []
+        self._last_device_pointer = (0.0, 0.0)
+        self._last_pointer_source_name = ""
+
+        self._history = history.UndoHistory()
 
     # ------------------------------------------------------------------
     # Event table setup
     # ------------------------------------------------------------------
 
     def setup_event_table(self, mode):
-        mode.defineEventTable(TABLE_NAME, self.bindings)
-        mode.defineEventTableRegex(TABLE_NAME, self.regex_bindings)
+        mode.defineEventTable(constants.EVENT_TABLE_NAME, self.bindings)
+        mode.defineEventTableRegex(constants.EVENT_TABLE_NAME, self.regex_bindings)
 
     @property
-    def bindings(self):
+    def pointer_bindings(self):
+        """Pointer and stylus bindings for the mode's global table.
+
+        They live in the global table rather than the pushed EVENT_TABLE_NAME so that
+        widgets with a bounding box (timeline, timeline magnifier) get pointer
+        events inside their area first.
+        """
+        push_constrained = partial(self.on_push, constrained=True)
+        drag_constrained = partial(self.on_drag, constrained=True)
+        release_constrained = partial(self.on_release, constrained=True)
         return [
-            # Shape pointer events
             ("pointer-1--push", self.on_push, "Start shape/text"),
             ("pointer-1--drag", self.on_drag, "Update shape"),
             ("pointer-1--release", self.on_release, "Commit shape"),
-            ("pointer-1--shift--push", self.on_push_shift, "Start shape (constrained)"),
-            ("pointer-1--shift--drag", self.on_drag_shift, "Update shape (constrained)"),
-            ("pointer-1--shift--release", self.on_release_shift, "Commit shape (constrained)"),
+            ("pointer-1--double", self.on_double_click, "Select word (text)"),
+            ("pointer-1--shift--push", push_constrained, "Start shape (constrained)"),
+            ("pointer-1--shift--drag", drag_constrained, "Update shape (constrained)"),
+            ("pointer-1--shift--release", release_constrained, "Commit shape (constrained)"),
             ("stylus-pen--push", self.on_push, "Start shape/text (stylus)"),
             ("stylus-pen--drag", self.on_drag, "Update shape (stylus)"),
             ("stylus-pen--release", self.on_release, "Commit shape (stylus)"),
-            ("stylus-pen--shift--push", self.on_push_shift, "Start shape (stylus, constrained)"),
-            ("stylus-pen--shift--drag", self.on_drag_shift, "Update shape (stylus, constrained)"),
-            ("stylus-pen--shift--release", self.on_release_shift, "Commit shape (stylus, constrained)"),
+            ("stylus-pen--shift--push", push_constrained, "Start shape (stylus, constrained)"),
+            ("stylus-pen--shift--drag", drag_constrained, "Update shape (stylus, constrained)"),
+            ("stylus-pen--shift--release", release_constrained, "Commit shape (stylus, constrained)"),
             ("stylus-eraser--push", self.on_stylus_eraser_push, "Start (stylus eraser end)"),
             ("stylus-eraser--drag", self.on_stylus_eraser_drag, "Draw (stylus eraser end)"),
             ("stylus-eraser--release", self.on_stylus_eraser_release, "Commit (stylus eraser end)"),
+            ("pointer--move", self.on_hover, "Track brush size ring"),
+            ("pointer--shift--move", self.on_hover, "Track brush size ring"),
+            ("stylus-pen--move", self.on_hover, "Track brush size ring (stylus)"),
+            ("stylus-pen--shift--move", self.on_hover, "Track brush size ring (stylus)"),
+            ("stylus-eraser--move", self.on_hover, "Track brush size ring (stylus eraser end)"),
+            ("pointer--leave", self.on_pointer_leave, "Hide brush size ring"),
+        ]
+
+    @property
+    def bindings(self):
+        commit = partial(self.on_text_commit, reject=False)
+        commit_and_propagate = partial(self.on_text_commit, reject=True)
+        insert_new_line = partial(self._append_text, text="\n")
+        select_to = partial(self.on_text_move, keep_anchor=True)
+        return [
             # Shape shift-constraint tracking
             ("key-down--shift--shift", self.on_shift_down, "Constrain shape"),
             ("key-up--shift", self.on_shift_up, "Release constraint"),
             # Text editing — explicit keys
-            ("key-down--backspace", self.on_text_backspace, "Delete char"),
-            ("key-down--delete", self.on_text_backspace, "Delete char"),
-            ("key-down--space", self.on_text_space, "Insert space"),
-            ("key-down--return", lambda event: self.on_text_commit(event, reject=False), "Commit text"),
-            ("key-down--enter", lambda event: self.on_text_commit(event, reject=False), "Commit text"),
-            ("key-down--keypad-enter", lambda event: self.on_text_commit(event, reject=False), "Commit text"),
-            # Session events
-            ("frame-changed", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
-            ("before-session-write", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
-            ("before-session-write-copy", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
-            ("before-play-start", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
-            ("before-session-read", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
-            ("before-graph-view-changed", lambda event: self.on_text_commit(event, reject=True), "Commit text"),
+            ("key-down--backspace", self.on_text_backspace, "Delete previous char"),
+            ("key-down--delete", self.on_text_delete, "Delete next char"),
+            ("key-down--left", partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.Left), "Cursor left"),
+            ("key-down--right", partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.Right), "Cursor right"),
+            ("key-down--up", partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.Up), "Cursor up"),
+            ("key-down--down", partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.Down), "Cursor down"),
+            (
+                "key-down--home",
+                partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.StartOfLine),
+                "Cursor to line start",
+            ),
+            (
+                "key-down--end",
+                partial(self.on_text_move, move=QtGui.QTextCursor.MoveOperation.EndOfLine),
+                "Cursor to line end",
+            ),
+            ("key-down--shift--left", partial(select_to, move=QtGui.QTextCursor.MoveOperation.Left), "Select left"),
+            ("key-down--shift--right", partial(select_to, move=QtGui.QTextCursor.MoveOperation.Right), "Select right"),
+            ("key-down--shift--up", partial(select_to, move=QtGui.QTextCursor.MoveOperation.Up), "Select up"),
+            ("key-down--shift--down", partial(select_to, move=QtGui.QTextCursor.MoveOperation.Down), "Select down"),
+            (
+                "key-down--shift--home",
+                partial(select_to, move=QtGui.QTextCursor.MoveOperation.StartOfLine),
+                "Select to line start",
+            ),
+            (
+                "key-down--shift--end",
+                partial(select_to, move=QtGui.QTextCursor.MoveOperation.EndOfLine),
+                "Select to line end",
+            ),
+            ("key-down--control--b", partial(self.on_text_style, style=TextStyle.BOLD), "Toggle bold text"),
+            ("key-down--control--i", partial(self.on_text_style, style=TextStyle.ITALIC), "Toggle italic text"),
+            ("key-down--control--u", partial(self.on_text_style, style=TextStyle.UNDERLINE), "Toggle underlined text"),
+            ("key-down--control--a", self.on_text_select_all, "Select all text"),
+            ("key-down--control--c", self.on_text_copy, "Copy text"),
+            ("key-down--control--x", self.on_text_cut, "Cut text"),
+            ("key-down--control--v", self.on_text_paste, "Paste text"),
+            ("key-down--space", partial(self._append_text, text=" "), "Insert space"),
+            ("key-down--shift--enter", insert_new_line, "Insert a new line"),
+            ("key-down--shift--keypad-enter", insert_new_line, "Insert a new line"),
+            ("key-down--return", commit, "Commit text"),
+            ("key-down--enter", commit, "Commit text"),
+            ("key-down--keypad-enter", commit, "Commit text"),
             ("key-down--escape", self.on_text_cancel, "Cancel text"),
+            # Session events
+            ("frame-changed", commit_and_propagate, "Commit text"),
+            ("before-session-write", commit_and_propagate, "Commit text"),
+            ("before-session-write-copy", commit_and_propagate, "Commit text"),
+            ("before-play-start", commit_and_propagate, "Commit text"),
+            ("before-session-read", commit_and_propagate, "Commit text"),
+            ("before-graph-view-change", commit_and_propagate, "Commit text"),
+            ("before-node-delete", commit_and_propagate, "Commit text"),
         ]
 
     @property
@@ -176,28 +303,6 @@ class AnnotateDrawEngine:
     # Public helpers called by the mode
     # ------------------------------------------------------------------
 
-    def update_text_style(self):
-        """Update all font properties on the active text node.
-
-        Called whenever the user changes family, size, bold, italic, or underline
-        while a text node is being edited so changes apply immediately.
-        """
-        if not self._text_active or self._text_node is None:
-            return
-        try:
-            font_size = _FONT_SIZE_WCS_BASE.get(self._mode._font_size, 48.0 / 1080.0) * self._screen_scale()
-            font_weight = "bold" if self._mode._font_bold else "normal"
-            font_style = "italic" if self._mode._font_italic else "normal"
-            text_deco = "underline" if self._mode._font_underline else "none"
-            commands.setStringProperty(f"{self._text_node}.fontFamily", [self._mode._font_family], True)
-            commands.setFloatProperty(f"{self._text_node}.fontSize", [font_size], True)
-            commands.setStringProperty(f"{self._text_node}.fontWeight", [font_weight], True)
-            commands.setStringProperty(f"{self._text_node}.fontStyle", [font_style], True)
-            commands.setStringProperty(f"{self._text_node}.textDecoration", [text_deco], True)
-            commands.redraw()
-        except Exception as e:
-            print(f"[annotate_beta] update_text_style error: {e}")
-
     def commit_text_if_active(self):
         if self._text_active:
             self._commit_text()
@@ -206,139 +311,108 @@ class AnnotateDrawEngine:
     # State helpers
     # ------------------------------------------------------------------
 
-    def _is_shape_tool(self):
-        return self._mode._tool in _SHAPE_TOOLS
-
-    def _screen_scale(self):
+    def _screen_scale(self, source_name=None):
         """Scale factor that makes image-space widths screen-constant.
 
-        At zoom=1 (fit-to-window) for a 16:9 image returns 1.0.
-        At zoom=2 returns 0.5 — stored width halved so the rendered screen
-        width stays the same as at zoom=1.
-        Also accounts for image aspect ratio: a letterboxed 2.39:1 image has
-        a smaller proj_scale than 16:9, so this factor compensates to give the
-        same screen-pixel width for any image format.
+        Returns the view height divided by the image height in event pixels, so
+        doubling the zoom halves the result and the rendered width stays the same.
+        Because it is based on the displayed image height, it also gives the same
+        screen-pixel width for any image aspect ratio.
+
+        Measured against `source_name`, or the source captured on the last push.
         """
-        name = self._current_source_name
-        if not name:
+        source_name = source_name or self._current_source_name
+        if not source_name:
             return 1.0
-        try:
-            view_h = commands.viewSize()[1]
-            p0 = commands.imageToEventSpace(name, (0.0, 0.0), True)
-            p1 = commands.imageToEventSpace(name, (0.0, 0.01), True)
-            px_per_unit = abs(p1[1] - p0[1]) / 0.01
-            return view_h / max(px_per_unit, 0.1)
-        except Exception:
-            return 1.0
+        view_height = commands.viewSize()[1]
+        event_origin = commands.imageToEventSpace(source_name, (0.0, 0.0), True)
+        event_offset = commands.imageToEventSpace(source_name, (0.0, 0.01), True)
+        pixels_per_unit = abs(event_offset[1] - event_origin[1]) / 0.01
+        return view_height / max(pixels_per_unit, 0.1)
+
+    def _font_size(self):
+        return self._settings.font_size / _FONT_SIZE_REFERENCE_HEIGHT * self._screen_scale()
+
+    def _new_text_document(self, line_width: float, pixel_size: int = _TEXT_EDIT_PIXEL_SIZE) -> QtGui.QTextDocument:
+        """Document for a text box with the renderer's font and wrap settings.
+
+        line_width is in document pixels, 0 for no wrapping.
+        """
+        font = QtGui.QFont()
+        if self._settings.font_family:
+            font.setFamily(self._settings.font_family)
+        font.setPixelSize(pixel_size)
+        font.setBold(self._settings.font_bold)
+        font.setItalic(self._settings.font_italic)
+        font.setUnderline(self._settings.font_underline)
+        font.setKerning(False)
+        font.setHintingPreference(QtGui.QFont.HintingPreference.PreferVerticalHinting)
+        document = QtGui.QTextDocument()
+        document.setDocumentMargin(0)
+        document.setDefaultFont(font)
+        if line_width > 0:
+            document.setTextWidth(line_width)
+        return document
+
+    def _stroke_width(self, source_name):
+        """Full-pressure pen/eraser width in image space, as drawn on `source_name`.
+
+        The ribbon brushes offset each edge by the width, so this is also the
+        stroke radius.
+        """
+        size_fraction = (self._settings.tool_state.size - constants.SIZE_MIN) / (
+            constants.SIZE_MAX - constants.SIZE_MIN
+        )
+        scale = self._screen_scale(source_name) if self._settings.scale_brush else 1.0
+        return (_PEN_WIDTH_MIN + size_fraction * (_PEN_WIDTH_MAX - _PEN_WIDTH_MIN)) * scale
 
     def _border_width(self):
-        scale = self._screen_scale() if getattr(self._mode, "_scale_brush", True) else 1.0
-        return max(_SIZE_MIN, self._mode._size * _SIZE_SCALE * scale)
-
-    def _colors(self):
-        c = self._mode._colour
-        alpha = self._mode._opacity / 100.0
-        border = [c.redF(), c.greenF(), c.blueF(), alpha]
-        tool = self._mode._tool
-        if tool == TOOL_ARROW:
-            inner = list(border)
-        elif self._mode._filled and tool in (TOOL_RECT, TOOL_CIRCLE):
-            inner = list(border)
-        else:
-            inner = [c.redF(), c.greenF(), c.blueF(), 0.0]
-        return border, inner
+        scale = self._screen_scale() if self._settings.scale_brush else 1.0
+        return max(_BORDER_WIDTH_MIN, self._settings.tool_state.size * _SIZE_SCALE * scale)
 
     # ------------------------------------------------------------------
     # Paint node resolution
     # ------------------------------------------------------------------
 
-    def _find_paint_node(self):
+    @staticmethod
+    def _is_in_source_group(node: str) -> bool:
+        group = commands.nodeGroup(node)
+        return bool(group) and commands.nodeType(group) == "RVSourceGroup"
+
+    def _find_paint_frame(self) -> PaintFrame | None:
         try:
-            frame = commands.frame()
-            infos = commands.metaEvaluate(frame, commands.viewNode())
+            infos = commands.metaEvaluate(commands.frame(), commands.viewNode())
+        except Exception:  # raised when the view node name is invalid
+            return None
 
-            # If live_review has nominated a specific paint node (via
-            # set-current-annotate-mode-node), prefer it so that RV-drawn
-            # annotations land on the annotation source group's node — the same
-            # one live_review tracks — rather than the local pipeline node.
-            preferred = getattr(self._mode, "_preferred_paint_node", "")
-            if preferred:
-                for info in infos:
-                    if info.get("node") == preferred:
-                        return preferred, info["frame"]
-                # Preferred node isn't part of the current view (e.g. it was set
-                # while viewing a different view/layout) — fall through to normal
-                # resolution below rather than trusting a stale override. Matches
-                # legacy annotate_mode.mu's updateCurrentNode(), which never uses
-                # _userSelectedNode unless it's found in the current metaEvaluate.
-
-            store_on_src = getattr(self._mode, "_store_on_src", False)
-            if store_on_src:
-                for info in infos:
-                    if info.get("nodeType") == "RVPaint":
-                        node = info["node"]
-                        try:
-                            grp = commands.nodeGroup(node)
-                            if grp and commands.nodeType(grp) == "RVSourceGroup":
-                                return node, info["frame"]
-                        except Exception:
-                            pass
-
+        # If an external package has nominated a specific paint node (via
+        # set-current-annotate-mode-node), prefer it so that RV-drawn
+        # annotations land on the annotation source group's node rather than the local pipeline node.
+        if self.preferred_paint_node:
             for info in infos:
-                if info.get("nodeType") == "RVPaint":
-                    return info["node"], info["frame"]
-            all_paint = commands.nodesOfType("RVPaint")
-            if all_paint:
-                return all_paint[0], frame
-            return None, None
-        except Exception:
-            return None, None
+                if info.get("node") == self.preferred_paint_node:
+                    return PaintFrame(self.preferred_paint_node, info["frame"])
+            # Preferred node isn't part of the current view (e.g. it was set
+            # while viewing a different view/layout) — fall through to normal
+            # resolution below rather than trusting a stale override. Matches
+            # legacy annotate_mode.mu's updateCurrentNode(), which never uses
+            # _userSelectedNode unless it's found in the current metaEvaluate.
 
-    def _next_id(self, paint_node):
-        prop = f"{paint_node}.paint.nextId"
-        if not commands.propertyExists(prop):
-            commands.newProperty(prop, commands.IntType, 1)
-            commands.setIntProperty(prop, [0])
-        i = commands.getIntProperty(prop)[0] + 1
-        commands.setIntProperty(prop, [i])
-        return i
+        paint_infos = [info for info in infos if info.get("nodeType") == "RVPaint"]
+        if not paint_infos:
+            return None
 
-    def _ensure_visible(self, paint_node):
-        prop = f"{paint_node}.paint.show"
-        if not commands.propertyExists(prop):
-            commands.newProperty(prop, commands.IntType, 1)
-        commands.setIntProperty(prop, [1], True)
+        # Only draw on a source when exactly one is visible. With several (e.g. layout), use the view's own paint node.
+        if self._settings.store_on_source:
+            source_infos = [info for info in paint_infos if self._is_in_source_group(info["node"])]
+            if len(source_infos) == 1:
+                return PaintFrame(source_infos[0]["node"], source_infos[0]["frame"])
 
-    def _unique_name(self, paint_node, prefix, frame):
-        node_id = self._next_id(paint_node)
-        host = commands.myNetworkHost().replace(".", "_")
-        pid = os.getpid()
-        return f"{paint_node}.{prefix}:{node_id}:{frame}:{host}_{pid}"
+        return PaintFrame(paint_infos[0]["node"], paint_infos[0]["frame"])
 
-    def _frame_order_and_undo(self, paint_node, frame, node_name, shape_uuid):
-        """Insert the component into the frame draw order and undo stack."""
-
-        def _ensure(prop, ptype, w):
-            if not commands.propertyExists(prop):
-                commands.newProperty(prop, ptype, w)
-
-        component = node_name.split(".")[-1]
-        order_prop = f"{paint_node}.frame:{frame}.order"
-        _ensure(order_prop, commands.StringType, 1)
-        if component not in commands.getStringProperty(order_prop):
-            commands.insertStringProperty(order_prop, [component])
-
-        host = commands.myNetworkHost().replace(".", "_")
-        pid = os.getpid()
-        undo_prop = f"{paint_node}.frame:{frame}.userUndoStack:{host}_{pid}"
-        _ensure(undo_prop, commands.StringType, 1)
-        commands.insertStringProperty(undo_prop, [shape_uuid, "create"])
-
-        if getattr(self._mode, "_auto_mark", False):
-            try:
-                commands.markFrame(commands.frame(), True)
-            except Exception:
-                pass
+    def _auto_mark_frame(self):
+        if self._settings.auto_mark:
+            commands.markFrame(commands.frame(), True)
 
     # ------------------------------------------------------------------
     # Pointer / coordinate helpers
@@ -356,432 +430,315 @@ class AnnotateDrawEngine:
         default sequence) the innermost entry may be a virtual composite image whose
         source name is not valid for eventToImageSpace.
         """
+        # Update RV's shared pointer state
         try:
-            raw = event.pointer()
-            dpr = commands.devicePixelRatio()
-            ip = (raw[0] * dpr, raw[1] * dpr)
+            extra_commands.recordPixelInfo(event)
+        except Exception:
+            pass  # A failure here must not interrupt the stroke
 
-            pinfos = commands.imagesAtPixel(raw)
-            if not pinfos:
-                return "", None
+        return self._resolve_pointer(event)
 
-            for info in reversed(pinfos):
-                name = info.get("name", "")
-                if not name:
-                    continue
-                try:
-                    pei_raw = commands.eventToImageSpace(name, ip, True)
-                    return name, _Vec2(pei_raw[0], pei_raw[1])
-                except Exception:
-                    continue
+    def _resolve_pointer(self, event):
+        """Resolve the event pointer to (image_name, _Vec2) and record it for the brush size ring."""
+        pointer = event.pointer()
+        device_pixel_ratio = commands.devicePixelRatio()
+        device_pointer = (pointer[0] * device_pixel_ratio, pointer[1] * device_pixel_ratio)
+        self._last_device_pointer = device_pointer
+        self._last_pointer_source_name = ""
 
-            return "", None
-        except Exception as e:
-            import traceback
-
-            print(f"[annotate_beta] _pointer_location error: {e}")
-            traceback.print_exc()
+        image_infos = commands.imagesAtPixel(pointer, "annotate")
+        if not image_infos:
             return "", None
 
+        for info in reversed(image_infos):
+            source_name = info.get("name", "")
+            if not source_name:
+                continue
+            try:
+                image_point = commands.eventToImageSpace(source_name, device_pointer, True)
+            except Exception:
+                continue
+            self._last_pointer_source_name = source_name
+            return source_name, _Vec2(image_point[0], image_point[1])
+
+        return "", None
+
     # ------------------------------------------------------------------
-    # Shape node creation / update
+    # Brush size ring
     # ------------------------------------------------------------------
 
-    def _new_shape(self, paint_node, frame, prefix, anchor, cur):
-        try:
-            self._ensure_visible(paint_node)
-            n = self._unique_name(paint_node, prefix, frame)
-            bw = self._border_width()
-            border, inner = self._colors()
-            shape_uuid = str(uuid.uuid4())
-
-            def _ensure(prop, ptype, w):
-                if not commands.propertyExists(prop):
-                    commands.newProperty(prop, ptype, w)
-
-            _ensure(f"{n}.startFrame", commands.IntType, 1)
-            _ensure(f"{n}.duration", commands.IntType, 1)
-            _ensure(f"{n}.eye", commands.IntType, 1)
-            commands.setIntProperty(f"{n}.startFrame", [frame], True)
-            commands.setIntProperty(f"{n}.duration", [1], True)
-            commands.setIntProperty(f"{n}.eye", [2], True)
-
-            if prefix in ("rect", "ellipse"):
-                for prop, w in ((".min", 2), (".max", 2), (".innerColor", 4), (".borderColor", 4), (".borderWidth", 1)):
-                    _ensure(f"{n}{prop}", commands.FloatType, w)
-                min_x = min(anchor.x, cur.x)
-                min_y = min(anchor.y, cur.y)
-                max_x = max(anchor.x, cur.x)
-                max_y = max(anchor.y, cur.y)
-                commands.setFloatProperty(f"{n}.min", [min_x, min_y], True)
-                commands.setFloatProperty(f"{n}.max", [max_x, max_y], True)
-                commands.setFloatProperty(f"{n}.innerColor", inner, True)
-                commands.setFloatProperty(f"{n}.borderColor", border, True)
-                commands.setFloatProperty(f"{n}.borderWidth", [bw], True)
-            else:
-                for prop, w in ((".startPos", 2), (".endPos", 2), (".borderColor", 4), (".borderWidth", 1)):
-                    _ensure(f"{n}{prop}", commands.FloatType, w)
-                commands.setFloatProperty(f"{n}.startPos", [anchor.x, anchor.y], True)
-                commands.setFloatProperty(f"{n}.endPos", [cur.x, cur.y], True)
-                commands.setFloatProperty(f"{n}.borderColor", border, True)
-                commands.setFloatProperty(f"{n}.borderWidth", [bw], True)
-                if prefix == "arrow":
-                    _ensure(f"{n}.innerColor", commands.FloatType, 4)
-                    _ensure(f"{n}.thickness", commands.FloatType, 1)
-                    commands.setFloatProperty(f"{n}.innerColor", inner, True)
-                    commands.setFloatProperty(f"{n}.thickness", [bw], True)
-
-            _ensure(f"{n}.uuid", commands.StringType, 1)
-            _ensure(f"{n}.softDeleted", commands.IntType, 1)
-            commands.setStringProperty(f"{n}.uuid", [shape_uuid], True)
-            commands.setIntProperty(f"{n}.softDeleted", [0], True)
-
-            self._frame_order_and_undo(paint_node, frame, n, shape_uuid)
-
+    def _redraw_brush_ring(self):
+        # Playback already redraws every frame.
+        if self._settings.tool in constants.BRUSH_TOOLS and not commands.isPlaying():
             commands.redraw()
-            return n
-        except Exception as e:
-            import traceback
 
-            print(f"[annotate_beta] _new_shape error: {e}")
-            traceback.print_exc()
+    def on_hover(self, event):
+        if self._settings.tool in constants.BRUSH_TOOLS:
+            self._resolve_pointer(event)
+            self._redraw_brush_ring()
+        else:
+            # Forget the position so the ring doesn't reappear stale after switching to a brush tool.
+            self._last_pointer_source_name = ""
+        event.reject()
+
+    def on_pointer_leave(self, event):
+        self.hide_brush_ring()
+        event.reject()
+
+    def hide_brush_ring(self):
+        self._last_pointer_source_name = ""
+        self._redraw_brush_ring()
+
+    def brush_ring(self):
+        """Return ((x, y), radius) of the brush size ring in device pixels, or None.
+
+        The radius is the full-pressure stroke width, mapped from image space to
+        the screen at the pointer, so the ring lines up with what gets drawn.
+        """
+        source_name = self._last_pointer_source_name
+        if not source_name or self._settings.tool not in constants.BRUSH_TOOLS:
             return None
-
-    def _update_shape(self, shape_node, prefix, anchor, cur):
-        if shape_node is None:
-            return
         try:
-            if prefix in ("rect", "ellipse"):
-                commands.setFloatProperty(f"{shape_node}.min", [min(anchor.x, cur.x), min(anchor.y, cur.y)], True)
-                commands.setFloatProperty(f"{shape_node}.max", [max(anchor.x, cur.x), max(anchor.y, cur.y)], True)
-            else:
-                commands.setFloatProperty(f"{shape_node}.endPos", [cur.x, cur.y], True)
-            commands.redraw()
-        except Exception as e:
-            print(f"[annotate_beta] _update_shape error: {e}")
-
-    # ------------------------------------------------------------------
-    # Text node creation / update
-    # ------------------------------------------------------------------
-
-    def _new_text_node(self, paint_node, frame, pos):
-        """Create an empty text node at pos and return its property path."""
-        self._begin_sync()
-        try:
-            self._ensure_visible(paint_node)
-            n = self._unique_name(paint_node, "text", frame)
-            shape_uuid = str(uuid.uuid4())
-
-            c = self._mode._colour
-            color = [c.redF(), c.greenF(), c.blueF(), 1.0]
-
-            font_size = _FONT_SIZE_WCS_BASE.get(self._mode._font_size, 48.0 / 1080.0) * self._screen_scale()
-            font_weight = "bold" if self._mode._font_bold else "normal"
-            font_style = "italic" if self._mode._font_italic else "normal"
-            text_deco = "underline" if self._mode._font_underline else "none"
-
-            def _ensure(prop, ptype, w):
-                if not commands.propertyExists(prop):
-                    commands.newProperty(prop, ptype, w)
-
-            for prop, ptype, w in (
-                (".position", commands.FloatType, 2),
-                (".color", commands.FloatType, 4),
-                (".size", commands.FloatType, 1),
-                (".scale", commands.FloatType, 1),
-                (".rotation", commands.FloatType, 1),
-                (".spacing", commands.FloatType, 1),
-                (".font", commands.StringType, 1),
-                (".text", commands.StringType, 1),
-                (".origin", commands.StringType, 1),
-                (".debug", commands.IntType, 1),
-                (".startFrame", commands.IntType, 1),
-                (".duration", commands.IntType, 1),
-                (".mode", commands.IntType, 1),
-            ):
-                _ensure(f"{n}{prop}", ptype, w)
-
-            commands.setFloatProperty(f"{n}.position", [pos.x, pos.y], True)
-            commands.setFloatProperty(f"{n}.color", color, True)
-            commands.setFloatProperty(f"{n}.size", [0.01], True)
-            commands.setFloatProperty(f"{n}.scale", [1.0], True)
-            commands.setFloatProperty(f"{n}.rotation", [0.0], True)
-            commands.setFloatProperty(f"{n}.spacing", [0.8], True)
-            commands.setStringProperty(f"{n}.font", [""], True)
-            commands.setStringProperty(f"{n}.text", ["|"], True)
-            commands.setStringProperty(f"{n}.origin", [""], True)
-            commands.setIntProperty(f"{n}.debug", [0], True)
-            commands.setIntProperty(f"{n}.startFrame", [frame], True)
-            commands.setIntProperty(f"{n}.duration", [1], True)
-            commands.setIntProperty(f"{n}.mode", [0], True)
-
-            for prop, ptype, w in (
-                (".fontFamily", commands.StringType, 1),
-                (".fontSize", commands.FloatType, 1),
-                (".fontWeight", commands.StringType, 1),
-                (".fontStyle", commands.StringType, 1),
-                (".textDecoration", commands.StringType, 1),
-                (".textAlign", commands.StringType, 1),
-            ):
-                _ensure(f"{n}{prop}", ptype, w)
-
-            commands.setStringProperty(f"{n}.fontFamily", [self._mode._font_family], True)
-            commands.setFloatProperty(f"{n}.fontSize", [font_size], True)
-            commands.setStringProperty(f"{n}.fontWeight", [font_weight], True)
-            commands.setStringProperty(f"{n}.fontStyle", [font_style], True)
-            commands.setStringProperty(f"{n}.textDecoration", [text_deco], True)
-            commands.setStringProperty(f"{n}.textAlign", ["left"], True)
-
-            _ensure(f"{n}.uuid", commands.StringType, 1)
-            _ensure(f"{n}.softDeleted", commands.IntType, 1)
-            commands.setStringProperty(f"{n}.uuid", [shape_uuid], True)
-            commands.setIntProperty(f"{n}.softDeleted", [0], True)
-
-            self._frame_order_and_undo(paint_node, frame, n, shape_uuid)
-            commands.redraw()
-            self._end_sync()
-            return n
-        except Exception as e:
-            import traceback
-
-            print(f"[annotate_beta] _new_text_node error: {e}")
-            traceback.print_exc()
-            self._end_sync()
+            image_point = commands.eventToImageSpace(source_name, self._last_device_pointer, True)
+            width = self._stroke_width(source_name)
+            center = commands.imageToEventSpace(source_name, image_point, True)
+            edge = commands.imageToEventSpace(source_name, (image_point[0], image_point[1] + width), True)
+        except Exception:  # the source went away since the last pointer event
             return None
+        return self._last_device_pointer, math.hypot(edge[0] - center[0], edge[1] - center[1])
 
-    def _ensure_text_node(self):
-        """Create the text node on first keypress if not yet created."""
-        if self._text_node is not None:
-            return
-        if not self._text_paint_node or self._text_anchor is None:
-            return
-        node = self._new_text_node(self._text_paint_node, self._text_frame, self._text_anchor)
-        if node:
-            self._text_node = node
-            self._undo_stack.append((self._text_paint_node, self._text_frame, node))
-            self._redo_stack.clear()
-            self._notify_buttons()
+    # ------------------------------------------------------------------
+    # Text editing state
+    # ------------------------------------------------------------------
 
-    def _update_text_display(self, cursor=True):
-        if self._text_node is None:
+    def _register_text_undo(self):
+        if self._text_registered:
             return
-        display = self._text_buffer + "|" if cursor else self._text_buffer
-        try:
-            commands.setStringProperty(f"{self._text_node}.text", [display], True)
-            commands.redraw()
-        except Exception as e:
-            print(f"[annotate_beta] _update_text_display error: {e}")
+
+        self._auto_mark_frame()
+        self._history.push_create(self._text_component)
+        self._text_registered = True
+        self._on_history_changed()
+
+    def _text(self) -> str:
+        return self._text_document.toPlainText()
+
+    def _update_text_display(self):
+        cursor = self._text_cursor
+        selection = (cursor.selectionStart(), cursor.selectionEnd()) if cursor.hasSelection() else None
+        paint.set_text(self._text_component, self._text(), cursor.position(), selection, self._text_runs())
+
+    def _style_of(self, char_format: QtGui.QTextCharFormat) -> TextStyle:
+        """Style of a char format, falling back to the box's base style for what it doesn't set."""
+        base = self._text_base_style
+        bold = (
+            char_format.fontWeight() >= QtGui.QFont.Weight.Bold
+            if char_format.hasProperty(QtGui.QTextFormat.Property.FontWeight)
+            else TextStyle.BOLD in base
+        )
+        italic = (
+            char_format.fontItalic()
+            if char_format.hasProperty(QtGui.QTextFormat.Property.FontItalic)
+            else TextStyle.ITALIC in base
+        )
+        underline = (
+            char_format.fontUnderline()
+            if char_format.hasProperty(QtGui.QTextFormat.Property.TextUnderlineStyle)
+            else TextStyle.UNDERLINE in base
+        )
+        return _text_style(bold, italic, underline)
+
+    def _char_styles(self) -> list[TextStyle | None]:
+        """Style of each character of the text, None for line breaks."""
+        PARAGRAPH_SEPARATOR = "\u2029"
+        document = self._text_document
+        cursor = QtGui.QTextCursor(document)
+        styles = []
+        for position in range(document.characterCount() - 1):
+            if document.characterAt(position) == PARAGRAPH_SEPARATOR:
+                styles.append(None)
+                continue
+            # charFormat() is the format of the character before the cursor.
+            cursor.setPosition(position + 1)
+            styles.append(self._style_of(cursor.charFormat()))
+        return styles
+
+    def _text_runs(self) -> list[int]:
+        """[start, length, flags] for each range whose style differs from the base style."""
+        base = self._text_base_style
+        runs = []
+        position = 0
+        for style, characters in itertools.groupby(base if style is None else style for style in self._char_styles()):
+            length = len(list(characters))
+            if style != base:
+                runs += [position, length, int(style)]
+            position += length
+        return runs
+
+    def _text_position_at(self, image_point, inside_only):
+        """Cursor position under image_point, or None when inside_only and the point is outside the box."""
+        layout = self._text_document.documentLayout()
+        # documentSize() lays the document out, so the first line exists even in an empty box.
+        size = layout.documentSize()
+        first_line = self._text_document.firstBlock().layout().lineAt(0)
+        pixels_per_unit = self._TEXT_EDIT_PIXEL_SIZE / self._text_font_size
+        # The renderer puts the first baseline at the box origin, with y going up in image space.
+        x = (image_point.x - self._text_origin.x) * pixels_per_unit
+        y = first_line.ascent() - (image_point.y - self._text_origin.y) * pixels_per_unit
+        if inside_only:
+            margin = first_line.height() / 2
+            # documentSize() spans the whole wrap width, idealWidth() only the widest line.
+            inside_horizontally = -margin <= x <= self._text_document.idealWidth() + margin
+            inside_vertically = 0 <= y <= size.height()
+            if not (inside_horizontally and inside_vertically):
+                return None
+        return layout.hitTest(QtCore.QPointF(x, y), QtCore.Qt.HitTestAccuracy.FuzzyHit)
+
+    def _reset_text(self):
+        self._text_active = False
+        self._text_component = None
+        self._text_document = None
+        self._text_cursor = None
+        self._text_origin = None
+        self._text_depth_limit = None
+        self._text_wrap_width = 0.0
+        self._text_selecting = False
+        self._text_double_click_time = None
+        self._text_registered = False
 
     def _commit_text(self):
-        # Nothing typed — clean up the placeholder node rather than leaving an empty annotation
-        if not self._text_buffer:
+        # Nothing typed: clean up the placeholder node rather than leaving an empty annotation
+        if not self._text().strip():
             self._cancel_text()
             return
-        self._update_text_display(cursor=False)
-        self._text_active = False
-        self._text_node = None
-        self._text_buffer = ""
-        self._text_paint_node = None
-        self._text_frame = None
+        self._bake_line_breaks()
+        paint.finish_text(self._text_component, self._text(), self._text_runs())
+        self._reset_text()
         commands.sendInternalEvent("annotate-text-committed")
 
+    def _bake_line_breaks(self):
+        """Turn the soft wraps of the active box into line breaks in its text.
+
+        Committed text then shows the same lines everywhere, including OTIO Text.1 consumers that have no wrap
+        width. The breaks come from a layout at the renderer's pixel size, so the text doesn't move on commit.
+        """
+        if self._text_wrap_width <= 0:
+            return
+        # Same framebuffer height and font size clamp as PaintCommand.cpp Text::execute.
+        MAX_RENDER_FONT_PIXELS = 2000
+        framebuffer_height = commands.viewSize()[1] * commands.devicePixelRatio()
+        render_font_size = min(MAX_RENDER_FONT_PIXELS, max(1.0, self._text_font_size * framebuffer_height))
+        pixel_size = math.floor(render_font_size + 0.5)  # std::lround, not Python's round-half-to-even
+        layout_document = self._new_text_document(self._text_wrap_width * framebuffer_height, pixel_size)
+        QtGui.QTextCursor(layout_document).insertFragment(QtGui.QTextDocumentFragment(self._text_document))
+        # The document lays out lazily, and the line positions below need the layout.
+        layout_document.size()
+        breaks = []
+        block = layout_document.firstBlock()
+        while block.isValid():
+            layout = block.layout()
+            breaks += [block.position() + layout.lineAt(index).textStart() for index in range(1, layout.lineCount())]
+            block = block.next()
+        # From last to first so earlier positions stay valid. A break after a space replaces the space.
+        cursor = QtGui.QTextCursor(self._text_document)
+        for position in reversed(breaks):
+            cursor.setPosition(position)
+            if self._text_document.characterAt(position - 1) == " ":
+                cursor.setPosition(position - 1, QtGui.QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText("\n")
+
     def _cancel_text(self):
-        if self._text_node:
-            try:
-                self._remove_from_order(self._text_paint_node, self._text_frame, self._text_node)
-                commands.setIntProperty(f"{self._text_node}.softDeleted", [1], True)
-                commands.redraw()
-            except Exception:
-                pass
-        self._text_active = False
-        self._text_node = None
-        self._text_anchor = None
-        self._text_buffer = ""
-        self._text_paint_node = None
-        self._text_frame = None
+        paint.finish_text(self._text_component, self._text(), self._text_runs())
+        paint.soft_delete(self._text_component)
+        commands.redraw()
+
+        if self._text_registered and self._history.discard_latest_create(self._text_component):
+            self._on_history_changed()
+
+        self._reset_text()
 
     # ------------------------------------------------------------------
-    # Pen/eraser stroke node creation
+    # Pen/eraser strokes
     # ------------------------------------------------------------------
 
     def _pressure_width(self, event):
-        """Return pen width scaled by stylus pressure; falls back to 1.0 for mouse."""
-        try:
-            p = max(0.01, min(1.0, event.pressure()))
-        except Exception:
-            p = 1.0
-        return self._pen_stroke_width * p
+        """Return pen width scaled by the event pressure."""
+        pressure = max(0.01, min(1.0, event.pressure()))
+        return self._pen_stroke_width * pressure
 
-    def _new_stroke(self, paint_node, frame, first_point, brush, erase_mode, first_point_width=None):
-        """Create a new pen/eraser stroke component and return its property path."""
-        try:
-            self._ensure_visible(paint_node)
-            n = self._unique_name(paint_node, "pen", frame)
-            stroke_uuid = str(uuid.uuid4())
-
-            c = self._mode._colour
-            alpha = self._mode._opacity / 100.0
-            blend_mode = getattr(self._mode, "_color_modifier", "normal")
-
-            if blend_mode == "additive":
-                s = 1.0 + alpha
-                color = [c.redF() * s, c.greenF() * s, c.blueF() * s, alpha * alpha]
-            elif blend_mode == "darken":
-                s = (1.0 - alpha) * 0.75 + 0.25
-                color = [c.redF() * s, c.greenF() * s, c.blueF() * s, alpha * alpha]
-            else:
-                color = [c.redF(), c.greenF(), c.blueF(), alpha]
-
-            t = (self._mode._size - _PEN_SLIDER_MIN) / (_PEN_SLIDER_MAX - _PEN_SLIDER_MIN)
-            scale = self._screen_scale() if getattr(self._mode, "_scale_brush", True) else 1.0
-            width = (_PEN_WIDTH_MIN + t * (_PEN_WIDTH_MAX - _PEN_WIDTH_MIN)) * scale
-            self._pen_stroke_width = width
-            push_width = first_point_width if first_point_width is not None else width
-
-            def _ensure(prop, ptype, w):
-                if not commands.propertyExists(prop):
-                    commands.newProperty(prop, ptype, w)
-
-            for prop, ptype, w in (
-                (".color", commands.FloatType, 4),
-                (".width", commands.FloatType, 1),
-                (".brush", commands.StringType, 1),
-                (".uuid", commands.StringType, 1),
-                (".points", commands.FloatType, 2),
-                (".join", commands.IntType, 1),
-                (".cap", commands.IntType, 1),
-                (".splat", commands.IntType, 1),
-                (".mode", commands.IntType, 1),
-                (".debug", commands.IntType, 1),
-                (".smoothingWidth", commands.FloatType, 1),
-                (".startFrame", commands.IntType, 1),
-                (".duration", commands.IntType, 1),
-                # Stamp-brush properties (only take effect for brush names other than
-                # "circle"/"gauss" — see PaintIPNode::compilePenComponent). Not yet
-                # exposed in this UI; written here so future sliders/pickers have a
-                # ready-made property to set.
-                (".hardness", commands.FloatType, 1),
-                (".tipTexture", commands.StringType, 1),
-                (".blendMode", commands.IntType, 1),
-            ):
-                _ensure(f"{n}{prop}", ptype, w)
-
-            # mode: 0=OverMode, 1=EraseMode, 2=ScaleMode (burn/dodge use ScaleMode)
-            if erase_mode:
-                stroke_mode = 1
-            elif blend_mode in ("additive", "darken"):
-                stroke_mode = 2  # ScaleMode
-            else:
-                stroke_mode = 0  # OverMode
-
-            # All properties read by _get_paint_start must be written before .points,
-            # because setting .points fires graph-state-change which immediately tries
-            # to build the PAINT_START payload for the LiveReview package.
-            _ensure(f"{n}.softDeleted", commands.IntType, 1)
-            commands.setFloatProperty(f"{n}.color", color, True)
-            commands.setFloatProperty(f"{n}.width", [push_width], True)
-            commands.setStringProperty(f"{n}.brush", [brush], True)
-            commands.setIntProperty(f"{n}.mode", [stroke_mode], True)
-            commands.setIntProperty(f"{n}.startFrame", [frame], True)
-            commands.setIntProperty(f"{n}.duration", [1], True)
-            commands.setStringProperty(f"{n}.uuid", [stroke_uuid], True)
-            commands.setIntProperty(f"{n}.softDeleted", [0], True)
-            commands.setFloatProperty(f"{n}.points", [first_point.x, first_point.y], True)
-            commands.setIntProperty(f"{n}.join", [1], True)  # RoundJoin
-            commands.setIntProperty(f"{n}.cap", [2], True)  # RoundCap
-            commands.setIntProperty(f"{n}.splat", [1 if brush == "gauss" else 0], True)
-            commands.setIntProperty(f"{n}.debug", [0], True)
-            commands.setFloatProperty(f"{n}.smoothingWidth", [1.0], True)
-            commands.setFloatProperty(f"{n}.hardness", [100.0], True)
-            commands.setStringProperty(f"{n}.tipTexture", [""], True)
-            commands.setIntProperty(f"{n}.blendMode", [2 if blend_mode == "additive" else 0], True)
-
-            self._frame_order_and_undo(paint_node, frame, n, stroke_uuid)
-            commands.redraw()
-            return n
-        except Exception as e:
-            import traceback as _tb
-
-            print(f"[annotate_beta] _new_stroke error: {e}")
-            _tb.print_exc()
-            return None
+    def _pen_point_too_close(self, image_point):
+        """Return True if image_point is closer to the last recorded stroke point than the minimum spacing."""
+        if self._pen_last_point is None:
+            return False
+        distance = math.hypot(image_point.x - self._pen_last_point.x, image_point.y - self._pen_last_point.y)
+        return distance < _PEN_MIN_POINT_SPACING * self._pen_stroke_width
 
     def _pen_push(self, event):
         if commands.isPlaying():
             commands.stop()
         self._begin_sync()
-        paint_node, frame = self._find_paint_node()
-        if paint_node is None:
+        paint_frame = self._find_paint_frame()
+        if paint_frame is None:
             self._end_sync()
             event.reject()
             return
-        name, pei = self._pointer_location(event)
-        if not name:
+        source_name, image_point = self._pointer_location(event)
+        if not source_name:
             self._end_sync()
             event.reject()
             return
-        self._current_source_name = name
+        self._current_source_name = source_name
         # Refresh cached stroke width so _pressure_width() uses the current
         # zoom's _screen_scale(), not the stale value from the previous stroke.
-        t = (self._mode._size - _PEN_SLIDER_MIN) / (_PEN_SLIDER_MAX - _PEN_SLIDER_MIN)
-        scale = self._screen_scale() if getattr(self._mode, "_scale_brush", True) else 1.0
-        self._pen_stroke_width = (_PEN_WIDTH_MIN + t * (_PEN_WIDTH_MAX - _PEN_WIDTH_MIN)) * scale
-        tool = self._mode._tool
-        if self._stylus_erasing:
-            erase = True
-            brush = getattr(self._mode, "_eraser_brush", "circle")
+        self._pen_stroke_width = self._stroke_width(source_name)
+        tool = self._settings.tool
+        erase = self._stylus_erasing or tool == constants.Tool.ERASER
+        if erase:
+            brush = constants.PEN_BRUSH
+            brush_values = constants.ERASER_BRUSH_VALUES[self._settings.eraser_brush]
+        elif tool == constants.Tool.BRUSH:
+            brush = self._settings.brush_name
+            brush_values = self._settings.brush_values
         else:
-            erase = tool == TOOL_ERASER
-            if tool == TOOL_AIRBRUSH:
-                brush = "gauss"
-            elif tool == TOOL_ERASER:
-                brush = getattr(self._mode, "_eraser_brush", "circle")
-            else:
-                brush = "circle"
-        stroke = self._new_stroke(paint_node, frame, pei, brush, erase, self._pressure_width(event))
-        if stroke:
-            self._pen_stroke = stroke
-            self._pen_paint_node = paint_node
-            self._pen_frame = frame
-            commands.sendInternalEvent("set-current-annotate-mode-node", paint_node)
-            # sync accumulation is still open — will be flushed at _pen_release
-        else:
-            self._end_sync()
+            brush = constants.PEN_BRUSH
+            brush_values = {}
+        self._pen_stroke = paint.new_stroke(
+            paint_frame,
+            image_point,
+            self._pressure_width(event),
+            brush,
+            brush_values,
+            erase,
+            self._settings.tool_state,
+        )
+        self._auto_mark_frame()
+        self._pen_last_point = image_point
+        # sync accumulation is still open — will be flushed at _pen_release
 
     def _pen_drag(self, event):
         if not self._pen_stroke:
             return
-        name, pei = self._pointer_location(event)
-        if not name:
+        source_name, image_point = self._pointer_location(event)
+        if not source_name or self._pen_point_too_close(image_point):
             return
-        try:
-            commands.insertFloatProperty(f"{self._pen_stroke}.points", [pei.x, pei.y])
-            commands.insertFloatProperty(f"{self._pen_stroke}.width", [self._pressure_width(event)])
-            commands.redraw()
-            if not getattr(self._mode, "_sync_whole_strokes", True):
-                self._end_sync(force=True)
-                self._begin_sync()
-        except Exception as e:
-            print(f"[annotate_beta] _pen_drag error: {e}")
+        paint.append_stroke_point(self._pen_stroke, image_point, self._pressure_width(event))
+        self._pen_last_point = image_point
+        commands.redraw()
+        if not self._settings.sync_whole_strokes:
+            self._end_sync(force=True)
+            self._begin_sync()
 
     def _pen_release(self, event):
         if not self._pen_stroke:
             return
-        name, pei = self._pointer_location(event)
-        if name and pei:
-            try:
-                commands.insertFloatProperty(f"{self._pen_stroke}.points", [pei.x, pei.y])
-                commands.insertFloatProperty(f"{self._pen_stroke}.width", [self._pressure_width(event)])
-            except Exception:
-                pass
-        # Commit to undo stack now that stroke is complete
-        self._undo_stack.append((self._pen_paint_node, self._pen_frame, self._pen_stroke))
-        self._redo_stack.clear()
-        self._notify_buttons()
+        source_name, image_point = self._pointer_location(event)
+        if source_name and image_point and not self._pen_point_too_close(image_point):
+            paint.append_stroke_point(self._pen_stroke, image_point, self._pressure_width(event))
+        self._history.push_create(self._pen_stroke)
+        self._on_history_changed()
         commands.sendInternalEvent("annotate-stroke-released")
         self._pen_stroke = None
-        self._pen_paint_node = None
-        self._pen_frame = None
+        self._pen_last_point = None
         commands.redraw()
         # End the whole-stroke accumulation started in _pen_push and flush to network.
         self._end_sync(force=True)
@@ -790,15 +747,15 @@ class AnnotateDrawEngine:
     # Shift constraint (shapes only)
     # ------------------------------------------------------------------
 
-    def _constrain(self, prefix, anchor, cur):
-        dx = cur.x - anchor.x
-        dy = cur.y - anchor.y
-        if prefix in ("rect", "ellipse"):
+    def _constrain(self, prefix, anchor, current):
+        dx = current.x - anchor.x
+        dy = current.y - anchor.y
+        if prefix in paint.BOX_PREFIXES:
             if self._constraint_angle is not None:
-                cx = math.cos(self._constraint_angle)
-                cy = math.sin(self._constraint_angle)
-                proj = max(dx * cx + dy * cy, 0.0)
-                return _Vec2(anchor.x + proj * cx, anchor.y + proj * cy)
+                direction_x = math.cos(self._constraint_angle)
+                direction_y = math.sin(self._constraint_angle)
+                projection = max(dx * direction_x + dy * direction_y, 0.0)
+                return _Vec2(anchor.x + projection * direction_x, anchor.y + projection * direction_y)
             side = min(abs(dx), abs(dy))
             return _Vec2(
                 anchor.x + (side if dx >= 0 else -side),
@@ -807,7 +764,7 @@ class AnnotateDrawEngine:
         else:
             length = math.sqrt(dx * dx + dy * dy)
             if length < 1e-5:
-                return cur
+                return current
             angle = math.atan2(dy, dx)
             snapped = round(angle / (math.pi / 4)) * (math.pi / 4)
             return _Vec2(
@@ -819,34 +776,34 @@ class AnnotateDrawEngine:
     # Common shape push / release
     # ------------------------------------------------------------------
 
-    def _do_push(self, pei, paint_node, frame):
+    def _do_push(self, image_point, paint_frame: PaintFrame):
         if commands.isPlaying():
             commands.stop()
-            commands.setFrame(frame)
-        prefix = _PREFIX[self._mode._tool]
-        self._anchor = pei
-        self._last_pei = pei
+            commands.setFrame(paint_frame.frame)
+        prefix = _PREFIX[self._settings.tool]
+        self._anchor = image_point
+        self._last_image_point = image_point
         self._shape_type = prefix
-        self._current_node = paint_node
-        self._current_frame = frame
         self._shape_active = True
-        self._shift_transition = False
-        commands.sendInternalEvent("set-current-annotate-mode-node", paint_node)
         # Open a sync accumulation block that stays open until _do_release so the
-        # entire shape (push → drag → release) is sent as one batch to Live Review
-        # participants instead of immediately broadcasting the initial zero-size shape.
+        # entire shape (push → drag → release) is sent as one batch to remote
+        # clients instead of immediately broadcasting the initial zero-size shape.
         self._begin_sync()
-        self._current_shape = self._new_shape(paint_node, frame, prefix, pei, pei)
-        if self._current_shape:
-            self._undo_stack.append((self._current_node, self._current_frame, self._current_shape))
-            self._redo_stack.clear()
-            self._notify_buttons()
-        else:
-            self._end_sync(force=True)
+        self._current_shape = paint.new_shape(
+            paint_frame,
+            prefix,
+            image_point,
+            image_point,
+            self._settings.tool_state,
+            self._border_width(),
+        )
+        self._auto_mark_frame()
+        self._history.push_create(self._current_shape)
+        self._on_history_changed()
 
-    def _do_release(self, pei):
-        if pei is not None:
-            self._update_shape(self._current_shape, self._shape_type, self._anchor, pei)
+    def _do_release(self, image_point):
+        if image_point is not None:
+            paint.update_shape(self._current_shape, self._shape_type, self._anchor, image_point)
         self._shape_active = False
         self._current_shape = None
         commands.sendInternalEvent("annotate-shape-released")
@@ -857,190 +814,336 @@ class AnnotateDrawEngine:
     # Pointer event handlers
     # ------------------------------------------------------------------
 
-    def on_push(self, event):
-        self._notify_draw_started()
-        if self._mode._tool == TOOL_TEXT:
-            # Commit any in-progress text, then record the new anchor.
-            # The node is NOT created yet — it is deferred to the first keypress
-            # so that clicking without typing leaves nothing behind.
-            if self._text_active:
-                self._commit_text()
-            name, pei = self._pointer_location(event)
-            if not name:
+    def on_push(self, event, constrained=False):
+        tool = self._settings.tool
+        if tool == constants.Tool.EYEDROPPER and not constrained:
+            self._on_eyedropper(event)
+            return
+        if tool not in constants.DRAWING_TOOLS:
+            event.reject()
+            return
+        self._on_draw_started()
+        if tool == constants.Tool.TEXT:
+            if constrained:
                 return
-            self._current_source_name = name
-            paint_node, frame = self._find_paint_node()
-            self._text_active = True
-            self._text_buffer = ""
-            self._text_node = None
-            self._text_anchor = pei
-            self._text_paint_node = paint_node
-            self._text_frame = frame
+            if self._is_triple_click(event):
+                self._select_all_text()
+            elif not self._place_text_cursor(event):
+                self._start_text(event)
             return
-
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
+        if tool in constants.BRUSH_TOOLS:
             self._pen_push(event)
             return
-
-        if not self._is_shape_tool():
+        if self._shape_active:
+            return  # synthetic push after a Shift change mid-drag; keep the current shape
+        paint_frame = self._find_paint_frame()
+        if paint_frame is None:
             event.reject()
             return
-        if self._shift_transition:
-            self._shift_transition = False
-            return
-        paint_node, frame = self._find_paint_node()
-        if paint_node is None:
+        source_name, image_point = self._pointer_location(event)
+        if not source_name:
             event.reject()
             return
-        name, pei = self._pointer_location(event)
-        if not name:
-            event.reject()
-            return
-        self._current_source_name = name
+        self._current_source_name = source_name
         self._constraint_angle = None
-        self._do_push(pei, paint_node, frame)
+        self._do_push(image_point, paint_frame)
 
-    def on_drag(self, event):
-        if self._mode._tool == TOOL_TEXT:
-            return  # consume without action during text placement
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
+    def on_drag(self, event, constrained=False):
+        tool = self._settings.tool
+        if tool == constants.Tool.TEXT:
+            self._drag_text_selection(event)
+            return
+        if tool in constants.BRUSH_TOOLS:
             self._pen_drag(event)
             return
-        if not self._is_shape_tool() or not self._shape_active:
+        if tool not in constants.SHAPE_TOOLS or not self._shape_active:
             event.reject()
             return
-        name, pei = self._pointer_location(event)
-        if not name:
+        source_name, image_point = self._pointer_location(event)
+        if not source_name:
             return
-        self._last_pei = pei
-        self._update_shape(self._current_shape, self._shape_type, self._anchor, pei)
+        self._last_image_point = image_point
+        if constrained:
+            image_point = self._constrain(self._shape_type, self._anchor, image_point)
+        paint.update_shape(self._current_shape, self._shape_type, self._anchor, image_point)
 
-    def on_release(self, event):
-        if self._mode._tool == TOOL_TEXT:
+    def on_release(self, event, constrained=False):
+        tool = self._settings.tool
+        if tool == constants.Tool.TEXT:
+            self._text_selecting = False
             return
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
+        if tool in constants.BRUSH_TOOLS:
             self._pen_release(event)
             return
-        if not self._is_shape_tool() or not self._shape_active:
+        if tool not in constants.SHAPE_TOOLS or not self._shape_active:
             event.reject()
             return
-        if self._shift_transition:
+        # On a modifier change mid-drag, QTTranslator::sendMouseEvent sends a synthetic
+        # release named with the old modifiers but carrying the live ones. A real release
+        # always matches, so a Shift mismatch means the drag continues.
+        if constrained != bool(event.modifiers() & _SHIFT_MODIFIER):
             return
-        name, pei = self._pointer_location(event)
-        self._do_release(pei if name else None)
+        source_name, image_point = self._pointer_location(event)
+        if not source_name:
+            image_point = None
+        elif constrained:
+            image_point = self._constrain(self._shape_type, self._anchor, image_point)
+        self._do_release(image_point)
 
-    def on_push_shift(self, event):
-        self._notify_draw_started()
-        if self._mode._tool == TOOL_TEXT:
-            return
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
-            self._pen_push(event)
-            return
-        if not self._is_shape_tool():
+    def _start_text(self, event):
+        if self._text_active:
+            self._commit_text()
+        source_name, image_point = self._pointer_location(event)
+        if not source_name:
             event.reject()
             return
-        if self._shift_transition:
-            self._shift_transition = False
-            return
-        paint_node, frame = self._find_paint_node()
-        if paint_node is None:
+        self._current_source_name = source_name
+        paint_frame = self._find_paint_frame()
+        if paint_frame is None:
             event.reject()
             return
-        name, pei = self._pointer_location(event)
-        if not name:
-            event.reject()
-            return
-        self._current_source_name = name
-        self._constraint_angle = None
-        self._do_push(pei, paint_node, frame)
-
-    def on_drag_shift(self, event):
-        if self._mode._tool == TOOL_TEXT:
-            return
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
-            self._pen_drag(event)
-            return
-        if not self._is_shape_tool() or not self._shape_active:
-            event.reject()
-            return
-        name, pei = self._pointer_location(event)
-        if not name:
-            return
-        self._last_pei = pei
-        self._update_shape(
-            self._current_shape, self._shape_type, self._anchor, self._constrain(self._shape_type, self._anchor, pei)
+        self._text_active = True
+        self._text_origin = image_point
+        self._text_font_size = self._font_size()
+        pixels_per_unit = self._TEXT_EDIT_PIXEL_SIZE / self._text_font_size
+        wrap_width = 0.0
+        bottom_right = self._image_bottom_right(source_name)
+        if bottom_right:
+            right_edge, bottom_edge = bottom_right
+            wrap_width = max(0.0, right_edge - image_point.x)
+            self._text_depth_limit = (image_point.y - bottom_edge) * pixels_per_unit
+        self._text_wrap_width = wrap_width
+        self._text_document = self._new_text_document(wrap_width * pixels_per_unit)
+        self._text_cursor = QtGui.QTextCursor(self._text_document)
+        self._text_base_style = _text_style(
+            self._settings.font_bold, self._settings.font_italic, self._settings.font_underline
         )
+        with self._sync_batch(force=False):
+            self._text_component = paint.new_text_node(
+                paint_frame, image_point, self._settings, self._text_font_size, wrap_width
+            )
 
-    def on_release_shift(self, event):
-        if self._mode._tool == TOOL_TEXT:
-            return
-        if self._mode._tool in (TOOL_PEN, TOOL_AIRBRUSH, TOOL_ERASER):
-            self._pen_release(event)
-            return
-        if not self._is_shape_tool() or not self._shape_active:
+    @staticmethod
+    def _image_bottom_right(source_name) -> tuple[float, float] | None:
+        """Image-space (right x, bottom y) of the image, or None when they are unknown."""
+        # imageGeometry() returns the on-screen corners in the viewport space eventToImageSpace() takes.
+        try:
+            corners = [
+                commands.eventToImageSpace(source_name, corner, True) for corner in commands.imageGeometry(source_name)
+            ]
+            return max(corner[0] for corner in corners), min(corner[1] for corner in corners)
+        except Exception:
+            return None
+
+    def _insert_text(self, text, dry_run=False) -> bool:
+        """Insert text at the caret, unless it starts a line whose baseline is below the image bottom.
+
+        With dry_run, the text is never kept: this only reports whether it would fit.
+        """
+        document, cursor = self._text_document, self._text_cursor
+        height_before = document.size().height()
+        anchor, position, pending_format = cursor.anchor(), cursor.position(), cursor.charFormat()
+        # One edit block per insertion so undo() reverts only this one.
+        cursor.beginEditBlock()
+        cursor.insertText(text)
+        cursor.endEditBlock()
+        fits = self._text_fits_in_image(height_before)
+        if fits and not dry_run:
+            return True
+        document.undo(cursor)
+        cursor.setPosition(anchor)
+        cursor.setPosition(position, QtGui.QTextCursor.MoveMode.KeepAnchor)
+        if not cursor.hasSelection():
+            cursor.setCharFormat(pending_format)
+        return fits
+
+    def _insert_fitting_start(self, text) -> bool:
+        """Insert the longest start of text that fits above the image bottom. Returns False when nothing fits."""
+        if self._insert_text(text):
+            return True
+        # More text never takes fewer lines, so the longest start that fits can be found by bisection.
+        fitting_length, too_long_length = 0, len(text)
+        while too_long_length - fitting_length > 1:
+            length = (fitting_length + too_long_length) // 2
+            if self._insert_text(text[:length], dry_run=True):
+                fitting_length = length
+            else:
+                too_long_length = length
+        return fitting_length > 0 and self._insert_text(text[:fitting_length])
+
+    def _text_fits_in_image(self, height_before) -> bool:
+        if self._text_depth_limit is None:
+            return True
+        document = self._text_document
+        # Edits that don't add lines are always allowed, so a box started at the bottom edge keeps one line.
+        if document.size().height() <= height_before:
+            return True
+        first_line_ascent = document.firstBlock().layout().lineAt(0).ascent()
+        last_block = document.lastBlock()
+        last_line = last_block.layout().lineAt(last_block.layout().lineCount() - 1)
+        last_baseline = document.documentLayout().blockBoundingRect(last_block).y() + last_line.y() + last_line.ascent()
+        # Compare baselines rather than line boxes: the descent and line gap of the last line may be clipped.
+        return last_baseline - first_line_ascent <= self._text_depth_limit
+
+    def _text_position_of(self, event) -> int | None:
+        """Cursor position under the pointer, or None when there is no active box or the pointer is outside it."""
+        if not self._text_active:
+            return None
+        _, image_point = self._pointer_location(event)
+        return self._text_position_at(image_point, inside_only=True) if image_point else None
+
+    def _place_text_cursor(self, event) -> bool:
+        """Move the caret to a push inside the active text box and start a drag selection."""
+        position = self._text_position_of(event)
+        if position is None:
+            return False
+        self._text_cursor.setPosition(position)
+        self._text_selecting = True
+        self._update_text_display()
+        return True
+
+    def _is_triple_click(self, event) -> bool:
+        """True for a push inside the active box within the double-click interval of a word-selecting double click."""
+        double_click_time = self._text_double_click_time
+        self._text_double_click_time = None
+        if double_click_time is None:
+            return False
+        interval = QtGui.QGuiApplication.styleHints().mouseDoubleClickInterval() / 1000
+        return time.monotonic() - double_click_time <= interval and self._text_position_of(event) is not None
+
+    def on_double_click(self, event):
+        """Select the word under a double click inside the active text box."""
+        position = self._text_position_of(event)
+        if position is None:
             event.reject()
             return
-        if self._shift_transition:
+        self._text_cursor.setPosition(position)
+        self._text_cursor.select(QtGui.QTextCursor.SelectionType.WordUnderCursor)
+        self._text_double_click_time = time.monotonic()
+        self._update_text_display()
+
+    def _drag_text_selection(self, event):
+        if not self._text_selecting:
             return
-        name, pei = self._pointer_location(event)
-        if name:
-            self._do_release(self._constrain(self._shape_type, self._anchor, pei))
-        else:
-            self._do_release(None)
+        _, image_point = self._pointer_location(event)
+        if image_point is None:
+            return
+        self._text_cursor.setPosition(
+            self._text_position_at(image_point, inside_only=False), QtGui.QTextCursor.MoveMode.KeepAnchor
+        )
+        self._update_text_display()
 
     def on_shift_down(self, event):
         if self._text_active:
             return  # don't interfere with text shift+letter input
-        if self._shape_active and self._anchor and self._last_pei:
-            dx = self._last_pei.x - self._anchor.x
-            dy = self._last_pei.y - self._anchor.y
+        if self._shape_active and self._anchor and self._last_image_point:
+            dx = self._last_image_point.x - self._anchor.x
+            dy = self._last_image_point.y - self._anchor.y
             self._constraint_angle = math.atan2(dy, dx)
-        self._shift_transition = True
 
     def on_shift_up(self, event):
         if self._text_active:
             return
         self._constraint_angle = None
-        if self._shape_active:
-            self._shift_transition = True
 
     # ------------------------------------------------------------------
     # Text key handlers
     # ------------------------------------------------------------------
 
     def on_text_key(self, event):
-        if not self._text_active:
-            event.reject()
-            return
-        parts = event.name().split("--")
-        ch = parts[-1]
-        if len(ch) != 1:
-            event.reject()
-            return
-        has_shift = "shift" in parts[:-1]
-        if has_shift:
-            char = ch.upper() if ch.isalpha() else _SHIFT_MAP.get(ch, ch)
-        else:
-            char = ch
-        self._text_buffer += char
-        self._ensure_text_node()
-        self._update_text_display(cursor=True)
+        self._append_text(event, event.name().split("--")[-1])
 
-    def on_text_space(self, event):
+    def _append_text(self, event, text):
         if not self._text_active:
             event.reject()
             return
-        self._text_buffer += " "
-        self._ensure_text_node()
-        self._update_text_display(cursor=True)
+        if not self._insert_text(text):
+            return
+        self._register_text_undo()
+        self._update_text_display()
 
     def on_text_backspace(self, event):
         if not self._text_active:
             event.reject()
             return
-        if self._text_buffer:
-            self._text_buffer = self._text_buffer[:-1]
-        self._update_text_display(cursor=True)
+        self._text_cursor.deletePreviousChar()
+        self._update_text_display()
+
+    def on_text_delete(self, event):
+        if not self._text_active:
+            event.reject()
+            return
+        self._text_cursor.deleteChar()
+        self._update_text_display()
+
+    def on_text_style(self, event, style):
+        """Toggle style on the selection, or for the next characters typed when nothing is selected."""
+        if not self._text_active:
+            event.reject()
+            return
+        cursor = self._text_cursor
+        if cursor.hasSelection():
+            selected = self._char_styles()[cursor.selectionStart() : cursor.selectionEnd()]
+            enable = not all(style in character for character in selected if character is not None)
+        else:
+            enable = style not in self._style_of(cursor.charFormat())
+        cursor.mergeCharFormat(_style_format(style, enable))
+        self._update_text_display()
+
+    def on_text_select_all(self, event):
+        if not self._text_active:
+            event.reject()
+            return
+        self._select_all_text()
+
+    def _select_all_text(self):
+        self._text_cursor.select(QtGui.QTextCursor.SelectionType.Document)
+        self._update_text_display()
+
+    def on_text_copy(self, event):
+        if not self._text_active:
+            event.reject()
+            return
+        self._copy_selection()
+
+    def on_text_cut(self, event):
+        if not self._text_active:
+            event.reject()
+            return
+        if self._copy_selection():
+            self._text_cursor.removeSelectedText()
+            self._update_text_display()
+
+    def _copy_selection(self) -> bool:
+        """Put the selected text on the clipboard as plain text. Returns False when nothing is selected."""
+        cursor = self._text_cursor
+        if not cursor.hasSelection():
+            return False
+        # selection().toPlainText() gives \n between lines, where selectedText() gives U+2029.
+        QtGui.QGuiApplication.clipboard().setText(cursor.selection().toPlainText())
+        return True
+
+    def on_text_paste(self, event):
+        """Paste the clipboard's plain text, or as much of its start as fits above the image bottom."""
+        if not self._text_active:
+            event.reject()
+            return
+        text = QtGui.QGuiApplication.clipboard().text().replace("\r\n", "\n").replace("\r", "\n")
+        if not text or not self._insert_fitting_start(text):
+            return
+        self._register_text_undo()
+        self._update_text_display()
+
+    def on_text_move(self, event, move, keep_anchor=False):
+        if not self._text_active:
+            event.reject()
+            return
+        # The document lays out lazily, and Up/Down/Home/End need line geometry.
+        self._text_document.size()
+        self._text_cursor.movePosition(
+            move, QtGui.QTextCursor.MoveMode.KeepAnchor if keep_anchor else QtGui.QTextCursor.MoveMode.MoveAnchor
+        )
+        self._update_text_display()
 
     def on_text_commit(self, event, reject):
         if not self._text_active:
@@ -1067,252 +1170,150 @@ class AnnotateDrawEngine:
     # Undo / redo / clear
     # ------------------------------------------------------------------
 
-    def has_undo(self):
-        return bool(self._undo_stack)
+    def available_actions(self) -> AvailableActions:
+        if commands.isPlaying():
+            return AvailableActions()
+        paint_frame = self._find_paint_frame()
+        return AvailableActions(
+            can_undo=self._history.can_undo(paint_frame),
+            can_redo=self._history.can_redo(paint_frame),
+            can_clear_frame=paint_frame in self._visible_frames,
+            can_clear_all_frames=bool(self._visible_frames),
+        )
 
-    def has_redo(self):
-        return bool(self._redo_stack)
+    def sync_paint_nodes(self):
+        self._history.retain_paint_nodes(set(commands.nodesOfType("RVPaint")))
+        self._visible_frames = {frame for frame in paint.all_annotated_frames() if paint.has_visible_components(frame)}
 
-    # ------------------------------------------------------------------
-    # Order-list helpers
-    # ------------------------------------------------------------------
+    def update_visible_frame(self, property_name: str) -> bool:
+        paint_frame = paint.order_property_frame(property_name)
 
-    @staticmethod
-    def _component_name(node_name):
-        """Extract the component key from a full property path.
+        if paint_frame is None:
+            return False
 
-        e.g. "RVPaint_1.rect:3:42:host_1234"  →  "rect:3:42:host_1234"
-        """
-        return node_name.split(".", 1)[1] if "." in node_name else node_name
+        if paint.has_visible_components(paint_frame):
+            self._visible_frames.add(paint_frame)
+        else:
+            self._visible_frames.discard(paint_frame)
 
-    def _remove_from_order(self, paint_node, frame, node_name):
-        """Remove a component from the frame draw-order list."""
-        if not paint_node:
-            return
-        order_prop = f"{paint_node}.frame:{frame}.order"
-        if not commands.propertyExists(order_prop):
-            return
-        comp = self._component_name(node_name)
-        current = list(commands.getStringProperty(order_prop))
-        if comp in current:
-            current.remove(comp)
-            commands.setStringProperty(order_prop, current, True)
+        return True
 
-    def _restore_to_order(self, paint_node, frame, node_name):
-        """Re-append a component to the frame draw-order list."""
-        if not paint_node:
-            return
-        order_prop = f"{paint_node}.frame:{frame}.order"
-        if not commands.propertyExists(order_prop):
-            return
-        comp = self._component_name(node_name)
-        current = list(commands.getStringProperty(order_prop))
-        if comp not in current:
-            commands.insertStringProperty(order_prop, [comp])
+    def clear_annotate_history(self):
+        self._reset_text()
+        self._history.clear()
+        self._on_history_changed()
 
-    # ------------------------------------------------------------------
-    # Undo / redo / clear
-    # ------------------------------------------------------------------
+    def discard_cleared_frame_history(self, order_property: str):
+        paint_frame = paint.order_property_frame(order_property)
+        self._history.discard_cleared_frame(paint_frame)
+        self._on_history_changed()
+
+    def discard_cleared_all_frames_history(self):
+        self._history.clear()
+        self._on_history_changed()
 
     def undo(self):
-        if not self._undo_stack:
+        self.commit_text_if_active()
+        action = self._history.undo(self._find_paint_frame())
+        if action is None:
             return
-        paint_node, frame, node_name = self._undo_stack.pop()
-        self._begin_sync()
-        try:
-            self._remove_from_order(paint_node, frame, node_name)
-            commands.setIntProperty(f"{node_name}.softDeleted", [1], True)
-            commands.redraw()
-        except Exception as e:
-            print(f"[annotate_beta] undo error: {e}")
-        self._end_sync(force=True)
-        self._redo_stack.append((paint_node, frame, node_name))
-        self._notify_buttons()
-        commands.sendInternalEvent("undo-paint", self._uuid_for(node_name))
+        self._apply_history_action(action, hide=action.type == history.PaintActionType.CREATE, event="undo-paint")
 
     def redo(self):
-        if not self._redo_stack:
+        self.commit_text_if_active()
+        action = self._history.redo(self._find_paint_frame())
+        if action is None:
             return
-        paint_node, frame, node_name = self._redo_stack.pop()
-        self._begin_sync()
-        try:
-            self._restore_to_order(paint_node, frame, node_name)
-            commands.setIntProperty(f"{node_name}.softDeleted", [0], True)
-            commands.redraw()
-        except Exception as e:
-            print(f"[annotate_beta] redo error: {e}")
-        self._end_sync(force=True)
-        self._undo_stack.append((paint_node, frame, node_name))
-        self._notify_buttons()
-        commands.sendInternalEvent("redo-paint", self._uuid_for(node_name))
+        self._apply_history_action(action, hide=action.type != history.PaintActionType.CREATE, event="redo-paint")
 
-    @staticmethod
-    def _annotated_frames(paint_node):
-        """Return the set of frame numbers that have an order property on paint_node.
+    def _apply_history_action(self, action: history.PaintAction, hide: bool, event: str):
+        update = paint.soft_delete if hide else paint.restore
+        with self._sync_batch():
+            for component in action.components:
+                update(component)
 
-        Scans actual properties rather than iterating a frame range so that
-        annotations stored at source-space frame numbers outside the current
-        timeline range are still found.
-        """
-        try:
-            frames = set()
-            for prop in commands.properties(paint_node):
-                # prop is e.g. "RVPaint_1.frame:42.order"
-                parts = prop.split(".")
-                if len(parts) >= 3 and parts[2] == "order":
-                    comp_parts = parts[1].split(":")
-                    if len(comp_parts) == 2 and comp_parts[0] == "frame":
-                        frames.add(int(comp_parts[1]))
-            return frames
-        except Exception:
-            return set()
+        commands.redraw()
+        self._on_history_changed()
+        self._send_paint_event(event, action.components)
+
+    def _send_paint_event(self, event: str, components: Iterable[PaintComponent]):
+        uuids = paint.uuids_for(components)
+        if uuids:
+            commands.sendInternalEvent(event, "|".join(uuids))
 
     def clear_frame(self):
-        """Remove all visible nodes on the current frame from the draw order.
+        """Soft-delete every visible component on the current paint frame."""
+        self.commit_text_if_active()
+        paint_frame = self._find_paint_frame()
+        if paint_frame is None:
+            return
+        with self._sync_batch():
+            cleared = paint.soft_delete_frame(paint_frame)
+        if not cleared:
+            return
 
-        Iterates every RVPaint node so that annotations received from remote
-        clients (which land on the live-review annotation source group's node)
-        are cleared along with locally drawn ones.
-        """
-        _, frame = self._find_paint_node()
-        if frame is None:
-            return
-        all_paint_nodes = commands.nodesOfType("RVPaint")
-        if not all_paint_nodes:
-            return
-        self._begin_sync()
-        cleared = []
-        cleared_uuids = []
-        for paint_node in all_paint_nodes:
-            order_prop = f"{paint_node}.frame:{frame}.order"
-            if not commands.propertyExists(order_prop):
-                continue
-            components = list(commands.getStringProperty(order_prop))
-            surviving = []
-            node_cleared = False
-            for comp in components:
-                node_name = f"{paint_node}.{comp}"
-                deleted_prop = f"{node_name}.softDeleted"
-                try:
-                    already_deleted = commands.propertyExists(deleted_prop) and commands.getIntProperty(deleted_prop)[0]
-                    if not already_deleted:
-                        commands.setIntProperty(deleted_prop, [1], True)
-                        cleared.append((paint_node, frame, node_name))
-                        uuid = self._uuid_for(node_name)
-                        if uuid:
-                            cleared_uuids.append(uuid)
-                        node_cleared = True
-                    else:
-                        surviving.append(comp)
-                except Exception:
-                    surviving.append(comp)
-            if node_cleared:
-                commands.setStringProperty(order_prop, surviving, True)
-        self._end_sync(force=True)
-        if cleared:
-            self._undo_stack.extend(cleared)
-            self._redo_stack.clear()
-            commands.redraw()
-        self._notify_buttons()
-        primary = all_paint_nodes[0]
-        payload = "|".join(cleared_uuids) if cleared_uuids else f"{primary}:{frame}"
-        commands.sendInternalEvent("clear-paint", payload)
+        self._history.push_clear_all(paint_frame, cleared)
+        commands.redraw()
+        self._on_history_changed()
+        self._send_paint_event("clear-paint", cleared)
+        commands.sendInternalEvent("annotate-clear-frame", paint.frame_order_property(paint_frame))
 
     def clear_all_frames(self):
-        """Soft-delete all visible nodes on every frame across all paint nodes.
-
-        Iterates every RVPaint node and discovers annotated frames from actual
-        properties (matching the old annotate_mode.mu behaviour) so that remote
-        annotations and source-space frame numbers outside the timeline range
-        are also cleared.
-        """
-        all_paint_nodes = commands.nodesOfType("RVPaint")
-        if not all_paint_nodes:
+        """Soft-delete every visible component on every frame of every paint node."""
+        self.commit_text_if_active()
+        cleared = []
+        with self._sync_batch():
+            for paint_frame in paint.all_annotated_frames():
+                cleared.extend(paint.soft_delete_frame(paint_frame))
+        if not cleared:
             return
-        self._begin_sync()
-        any_cleared = False
-        cleared_uuids = []
-        for paint_node in all_paint_nodes:
-            for frame in self._annotated_frames(paint_node):
-                order_prop = f"{paint_node}.frame:{frame}.order"
-                if not commands.propertyExists(order_prop):
-                    continue
-                components = list(commands.getStringProperty(order_prop))
-                surviving = []
-                frame_cleared = False
-                for comp in components:
-                    node_name = f"{paint_node}.{comp}"
-                    deleted_prop = f"{node_name}.softDeleted"
-                    try:
-                        already_deleted = (
-                            commands.propertyExists(deleted_prop) and commands.getIntProperty(deleted_prop)[0]
-                        )
-                        if not already_deleted:
-                            commands.setIntProperty(deleted_prop, [1], True)
-                            uuid = self._uuid_for(node_name)
-                            if uuid:
-                                cleared_uuids.append(uuid)
-                            frame_cleared = True
-                        else:
-                            surviving.append(comp)
-                    except Exception:
-                        surviving.append(comp)
-                if frame_cleared:
-                    commands.setStringProperty(order_prop, surviving, True)
-                    any_cleared = True
-        self._end_sync(force=True)
-        self._undo_stack.clear()
-        self._redo_stack.clear()
-        self._notify_buttons()
-        if any_cleared:
-            commands.redraw()
-        payload = "|".join(cleared_uuids) if cleared_uuids else all_paint_nodes[0]
-        commands.sendInternalEvent("clear-all-paint", payload)
 
-    def _uuid_for(self, node_name):
-        """Return the UUID stored on a paint node, or empty string if unavailable."""
-        try:
-            uuid_prop = f"{node_name}.uuid"
-            if commands.propertyExists(uuid_prop):
-                return commands.getStringProperty(uuid_prop)[0]
-        except Exception:
-            pass
-        return ""
-
-    def _notify_buttons(self):
-        """Tell the mode to update undo/redo button enabled state."""
-        try:
-            self._mode._update_undo_redo_buttons()
-        except Exception:
-            pass
-
-    def _notify_draw_started(self):
-        """Tell the mode to close any open popups (e.g. colour picker)."""
-        try:
-            self._mode._hide_colour_picker()
-        except Exception:
-            pass
+        self._history.push_clear_all_frames(cleared)
+        commands.redraw()
+        self._on_history_changed()
+        self._send_paint_event("clear-all-paint", cleared)
+        commands.sendInternalEvent("annotate-clear-all-frames")
 
     # ------------------------------------------------------------------
     # Stylus eraser-end handlers
     # ------------------------------------------------------------------
 
     def on_stylus_eraser_push(self, event):
-        """Physical eraser end of stylus: always draws with erase mode regardless of tool."""
-        self._notify_draw_started()
+        """Physical eraser end of stylus: erases with any drawing tool selected."""
+        if self._settings.tool not in constants.DRAWING_TOOLS:
+            event.reject()
+            return
+        self._on_draw_started()
         self._stylus_erasing = True
         self._pen_push(event)
+        if not self._pen_stroke:
+            self._stylus_erasing = False
 
     def on_stylus_eraser_drag(self, event):
+        if not self._stylus_erasing:
+            event.reject()
+            return
         self._pen_drag(event)
 
     def on_stylus_eraser_release(self, event):
+        if not self._stylus_erasing:
+            event.reject()
+            return
         self._pen_release(event)
         self._stylus_erasing = False
 
     # ------------------------------------------------------------------
     # Sync helpers
     # ------------------------------------------------------------------
+
+    @contextmanager
+    def _sync_batch(self, force=True):
+        """Batch every graph change made inside the block into one sync update."""
+        self._begin_sync()
+        try:
+            yield
+        finally:
+            self._end_sync(force=force)
 
     @staticmethod
     def _begin_sync():
@@ -1325,11 +1326,3 @@ class AnnotateDrawEngine:
         commands.sendInternalEvent("internal-sync-end-accumulate")
         if force:
             commands.sendInternalEvent("internal-sync-flush")
-
-
-class _Vec2:
-    __slots__ = ("x", "y")
-
-    def __init__(self, x, y):
-        self.x = x
-        self.y = y

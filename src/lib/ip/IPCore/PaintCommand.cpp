@@ -10,6 +10,7 @@
 #include <IPBaseNodes/PaintIPNode.h>
 #include <TwkPaint/StampPath.h>
 #include <TwkMath/Function.h>
+#include <array>
 #include <cmath>
 #include <TwkGLF/GL.h>
 #include <TwkGLF/GLPipeline.h>
@@ -27,12 +28,25 @@
 #include <QString>
 #include <QFont>
 #include <QFontDatabase>
-#include <QFontMetricsF>
+#include <QAbstractTextDocumentLayout>
+#include <QColor>
 #include <QImage>
 #include <QPainter>
+#include <QPalette>
+#include <QPointF>
+#include <QRectF>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextLayout>
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <mutex>
+#include <optional>
+#include <utility>
+#include <vector>
 
 // Shader source strings embedded at compile time via quote_file() in
 // IPCore/CMakeLists.txt.  Defined at global scope by the generated .cpp files.
@@ -244,65 +258,87 @@ namespace IPCore
             glActiveTexture(GL_TEXTURE0);
         }
 
-        // verts owns the vertex data; primData holds a raw pointer into verts.data().
-        // std::vector move keeps the allocation intact, so the pointer survives RVO.
-        struct StampQuads
+        namespace
         {
-            std::vector<float> verts;
-            PrimitiveData primData;
-            std::vector<VertexAttribute> attrs;
-        };
-
-        // CPU-batches stamp instances into GL_QUADS vertex data.
-        // VBO layout matches PolyLine::build(): texcoord block [all (u,v)] then
-        // position block [all (x,y)], tightly packed, no index buffer.
-        // Each stamp is 4 vertices with UV in [0,1], rotated by angle, scaled by radius/squish.
-        // NOTE: can be replaced by VAO + glDrawArraysInstanced (GL 3.3) if OpenGL is upgraded.
-        // The CPU vertex expansion loop below would be eliminated entirely.
-        static StampQuads buildStampQuads(const std::vector<StampInstance>& stamps)
-        {
-            const size_t N = stamps.size();
-            const size_t Nv = 4 * N; // 4 vertices per quad
-
-            StampQuads result;
-
-            // [all UVs: u0 v0 u1 v1 ... | all positions: x0 y0 x1 y1 ...]
-            result.verts.resize(4 * Nv);
-
-            // UV block: BL=(0,0)  BR=(1,0)  TR=(1,1)  TL=(0,1)
-            static const float kUV[4][2] = {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
-            for (size_t i = 0; i < N; ++i)
-                for (int v = 0; v < 4; ++v)
-                {
-                    result.verts[2 * (4 * i + v) + 0] = kUV[v][0];
-                    result.verts[2 * (4 * i + v) + 1] = kUV[v][1];
-                }
-
-            // Position block: local corners (half-extents: radius x, radius*squish y),
-            // rotated by stamp.angle degrees and translated to stamp.pos.
-            static const float kCX[4] = {-1.f, 1.f, 1.f, -1.f};
-            static const float kCY[4] = {-1.f, -1.f, 1.f, 1.f};
-            static constexpr float kPi = 3.14159265f;
-            const size_t posOff = 2 * Nv;
-            for (size_t i = 0; i < N; ++i)
+            // primitiveData points into vertexData so moving the struct is safe, copying it would dangle.
+            struct StampQuads
             {
-                const auto& s = stamps[i];
-                const float ca = std::cos(s.angle * (kPi / 180.f));
-                const float sa = std::sin(s.angle * (kPi / 180.f));
-                for (int v = 0; v < 4; ++v)
-                {
-                    const float lx = kCX[v] * s.radius;
-                    const float ly = kCY[v] * s.radius * s.squish;
-                    result.verts[posOff + 2 * (4 * i + v) + 0] = s.pos.x + lx * ca - ly * sa;
-                    result.verts[posOff + 2 * (4 * i + v) + 1] = s.pos.y + lx * sa + ly * ca;
-                }
-            }
+                std::vector<float> vertexData;
+                PrimitiveData primitiveData;
+                std::vector<VertexAttribute> vertexAttributes;
+            };
 
-            result.primData = PrimitiveData(result.verts.data(), nullptr, GL_QUADS, Nv, N, result.verts.size() * sizeof(float));
-            result.attrs.push_back(VertexAttribute("in_TexCoord0", GL_FLOAT, 2, 0, 0));
-            result.attrs.push_back(VertexAttribute("in_Position", GL_FLOAT, 2, static_cast<int>(2 * Nv * sizeof(float)), 0));
-            return result;
-        }
+            // CPU-batches stamp instances into GL_QUADS vertex data.
+            // VBO layout matches PolyLine::build(): tightly packed, no index buffer.
+            // Each stamp is 4 vertices with UV in [0,1], rotated by angle, scaled by radius/squish.
+            // NOTE: can be replaced by VAO + glDrawArraysInstanced (GL 3.3) if OpenGL is upgraded.
+            // The CPU vertex expansion loop below would be eliminated entirely.
+            StampQuads buildStampQuads(const std::vector<StampInstance>& stamps)
+            {
+                constexpr size_t kVerticesPerQuad = 4;
+                constexpr float kDegreesToRadians = 3.14159265f / 180.f;
+
+                const size_t stampCount = stamps.size();
+                const size_t vertexCount = kVerticesPerQuad * stampCount;
+
+                StampQuads result;
+
+                // Vertex buffer layout: one block per attribute, each with one entry per vertex:
+                // UV block:       u0 v0 u1 v1 ... (2 floats per vertex)
+                // Position block: x0 y0 x1 y1 ... (2 floats per vertex)
+                // Opacity block:  a0 a1 a2 ...    (1 float per vertex)
+
+                const size_t positionBlockOffset = 2 * vertexCount;
+                const size_t opacityBlockOffset = positionBlockOffset + (2 * vertexCount);
+                result.vertexData.resize(opacityBlockOffset + vertexCount);
+
+                struct QuadCorner
+                {
+                    float u;
+                    float v;
+                    float offsetX;
+                    float offsetY;
+                };
+
+                // Corner order: bottom-left, bottom-right, top-right, top-left
+                constexpr std::array<QuadCorner, kVerticesPerQuad> kQuadCorners = {{
+                    {0.f, 0.f, -1.f, -1.f},
+                    {1.f, 0.f, 1.f, -1.f},
+                    {1.f, 1.f, 1.f, 1.f},
+                    {0.f, 1.f, -1.f, 1.f},
+                }};
+
+                for (size_t i = 0; i < stampCount; ++i)
+                {
+                    const auto& stamp = stamps[i];
+                    const float cosAngle = std::cos(stamp.angle * kDegreesToRadians);
+                    const float sinAngle = std::sin(stamp.angle * kDegreesToRadians);
+                    size_t vertexIndex = kVerticesPerQuad * i;
+                    for (const QuadCorner& corner : kQuadCorners)
+                    {
+                        result.vertexData[(2 * vertexIndex) + 0] = corner.u;
+                        result.vertexData[(2 * vertexIndex) + 1] = corner.v;
+
+                        const float localX = corner.offsetX * stamp.radius;
+                        const float localY = corner.offsetY * stamp.radius * stamp.squish;
+                        result.vertexData[positionBlockOffset + (2 * vertexIndex) + 0] =
+                            stamp.pos.x + localX * cosAngle - localY * sinAngle;
+                        result.vertexData[positionBlockOffset + (2 * vertexIndex) + 1] =
+                            stamp.pos.y + localX * sinAngle + localY * cosAngle;
+                        result.vertexData[opacityBlockOffset + vertexIndex] = stamp.opacity;
+
+                        ++vertexIndex;
+                    }
+                }
+
+                result.primitiveData = PrimitiveData(result.vertexData.data(), nullptr, GL_QUADS, vertexCount, stampCount,
+                                                     result.vertexData.size() * sizeof(float));
+                result.vertexAttributes.emplace_back("in_TexCoord0", GL_FLOAT, 2, 0, 0);
+                result.vertexAttributes.emplace_back("in_Position", GL_FLOAT, 2, static_cast<int>(positionBlockOffset * sizeof(float)), 0);
+                result.vertexAttributes.emplace_back("in_Opacity", GL_FLOAT, 1, static_cast<int>(opacityBlockOffset * sizeof(float)), 0);
+                return result;
+            }
+        } // namespace
 
         void PolyLine::execute(CommandContext& context) const
         {
@@ -388,33 +424,36 @@ namespace IPCore
 
             if (isStamp)
             {
-                // Brush properties come straight from the stroke's own properties
-                // (see PaintIPNode::compilePenComponent) — resolve the tip texture,
-                // if any, at render time since that's the only place with a GL context.
-                const unsigned int textureId = tipTexture.empty() ? 0 : BrushTextureManager::instance().getTexture(tipTexture);
+                // Brush properties come from the brush catalogue and the stroke's own overrides (see PaintIPNode::compilePenComponent) —
+                // resolve the tip texture at render time since that's the only place with a GL context.
+                const unsigned int textureId = BrushTextureManager::instance().getTexture(tipTexture);
 
-                const GLProgram* stampProg = textureId ? texturePaintReplaceGLProgram() : softPaintReplaceGLProgram();
-                GLPipeline* stampPipeline = glState->useGLProgram(stampProg);
+                int originalTextureUnit = 2;
+
+                GLPipeline* stampPipeline =
+                    glState->useGLProgram(mode == EraseMode ? texturePaintEraseGLProgram() : texturePaintReplaceGLProgram());
                 stampPipeline->setProjection(context.projMatrix);
                 stampPipeline->setModelview(context.modelviewMatrix);
                 stampPipeline->setViewport(0, 0, w, h);
-                stampPipeline->setUniformFloat("uniformColor", 4, &(pcolor[0]));
 
-                if (textureId)
+                if (mode == EraseMode)
                 {
-                    int tipUnit = 1;
-                    stampPipeline->setUniformInt("brushTip", 1, &tipUnit);
-                    glActiveTexture(GL_TEXTURE0 + 1);
-                    glBindTexture(GL_TEXTURE_2D, textureId);
+                    stampPipeline->setUniformInt("original", 1, &originalTextureUnit);
+                    glActiveTexture(GL_TEXTURE0 + originalTextureUnit);
+                    originalFBO->bindColorTexture(0);
                 }
                 else
                 {
-                    // Procedural (tip-less) brushes get a continuously variable
-                    // edge from the `hardness` uniform instead of a hard cutover
-                    // between two shaders — see soft_stamp_frag.glsl.
-                    const float normalizedHardness = hardness / 100.0f;
-                    stampPipeline->setUniformFloat("hardness", 1, (float*)&normalizedHardness);
+                    stampPipeline->setUniformFloat("uniformColor", 3, &(pcolor[0]));
                 }
+
+                int tipUnit = 1;
+                stampPipeline->setUniformInt("brushTip", 1, &tipUnit);
+                glActiveTexture(GL_TEXTURE0 + 1);
+                glBindTexture(GL_TEXTURE_2D, textureId);
+
+                float stampHardness = hardness;
+                stampPipeline->setUniformFloat("hardness", 1, &stampHardness);
 
                 if (context.hasStencil)
                 {
@@ -423,57 +462,29 @@ namespace IPCore
                               context.stencilBox[3] - context.stencilBox[1]);
                 }
 
-                auto sq = buildStampQuads(localPoly->stampInstances);
+                auto stampQuads = buildStampQuads(localPoly->stampInstances);
 
-                // BlendMarker and ghost mode both use two-pass isolation: GL_MAX into
-                // a cleared currentFBO (prevents intra-stroke opacity accumulation),
-                // then composite the background under the result via ONE_MINUS_DST_ALPHA.
-                if (stampBlendMode == BlendMarker || isGhostOn)
+                glEnable(GL_BLEND);
+                if (stampBlendMode == StampBlendMode::Additive)
                 {
-
-                    // Pass 1: stamps into cleared currentFBO
-                    glDisable(GL_BLEND);
-                    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-                    glClear(GL_COLOR_BUFFER_BIT);
-                    glEnable(GL_BLEND);
-                    glBlendEquationSeparate(GL_MAX, GL_MAX);
-                    glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
-                    {
-                        RenderPrimitives rpStamp(glState->activeGLProgram(), sq.primData, sq.attrs, glState->vboList());
-                        rpStamp.setupAndRender();
-                    }
-                    glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
-
-                    // Pass 2: composite background under stamps
-                    GLPipeline* bgPipeline = glState->useGLProgram(textureRectGLProgram());
-                    bgPipeline->setModelview(identity);
-                    bgPipeline->setProjection(projMat);
-                    bgPipeline->setViewport(0, 0, w, h);
-                    int bgUnit = 0;
-                    bgPipeline->setUniformInt("texture0", 1, &bgUnit);
-                    glActiveTexture(GL_TEXTURE0);
-                    textureFBO->bindColorTexture(0);
-                    glEnable(GL_BLEND);
-                    glBlendFuncSeparate(GL_ONE_MINUS_DST_ALPHA, GL_ONE, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
-                    {
-                        RenderPrimitives rpBg(glState->activeGLProgram(), buffer, attributeInfo2, glState->vboList());
-                        rpBg.setupAndRender();
-                    }
-                    textureFBO->unbindColorTexture();
+                    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
                 }
                 else
                 {
-                    glEnable(GL_BLEND);
-                    if (stampBlendMode == BlendAdditive)
-                        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
-                    else
-                        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-                    RenderPrimitives rpStamp(glState->activeGLProgram(), sq.primData, sq.attrs, glState->vboList());
-                    rpStamp.setupAndRender();
+                    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
                 }
+                RenderPrimitives renderPrimitiveStampe(glState->activeGLProgram(), stampQuads.primitiveData, stampQuads.vertexAttributes,
+                                                       glState->vboList());
+                renderPrimitiveStampe.setupAndRender();
 
                 if (context.hasStencil)
                     glDisable(GL_SCISSOR_TEST);
+
+                if (mode == EraseMode)
+                {
+                    glActiveTexture(GL_TEXTURE0 + originalTextureUnit);
+                    originalFBO->unbindColorTexture();
+                }
             }
             else
             {
@@ -841,6 +852,98 @@ namespace IPCore
                 return family;
             }
 
+            // Lays out plain text with the annotation font and no margin, so the first line's top-left corner is at (0, 0).
+            // A positive wrapWidthPixels wraps the text at that width, breaking long words.
+            void setUpTextDocument(QTextDocument& document, const QFont& font, const QString& text, QPaintDevice* paintDevice,
+                                   float wrapWidthPixels)
+            {
+                document.documentLayout()->setPaintDevice(paintDevice);
+                document.setDocumentMargin(0);
+                document.setDefaultFont(font);
+                if (wrapWidthPixels > 0)
+                {
+                    document.setTextWidth(wrapWidthPixels);
+                }
+                document.setPlainText(text);
+            }
+
+            // Styles the runs that fall inside the document text over its default font; other runs are skipped.
+            void applyTextRuns(QTextDocument& document, const std::vector<PaintIPNode::TextRun>& runs)
+            {
+                const int textLength = document.characterCount() - 1;
+                QTextCursor cursor(&document);
+                for (const PaintIPNode::TextRun& run : runs)
+                {
+                    if (run.start < 0 || run.length <= 0 || run.start + run.length > textLength)
+                    {
+                        continue;
+                    }
+                    cursor.setPosition(run.start);
+                    cursor.setPosition(run.start + run.length, QTextCursor::KeepAnchor);
+                    QTextCharFormat format;
+                    format.setFontWeight((run.flags & PaintIPNode::TextRunFlags::kBold) != 0 ? QFont::Bold : QFont::Normal);
+                    format.setFontItalic((run.flags & PaintIPNode::TextRunFlags::kItalic) != 0);
+                    format.setFontUnderline((run.flags & PaintIPNode::TextRunFlags::kUnderline) != 0);
+                    cursor.mergeCharFormat(format);
+                }
+            }
+
+            // Caret rectangle in document pixels, or nullopt outside the text.
+            // Drawn by hand because QTextLayout::drawCursor inverts the destination, which leaves a
+            // transparent texture unchanged.
+            std::optional<QRectF> caretRect(const QTextDocument& document, int position, qreal caretWidth)
+            {
+                const QTextBlock block = document.findBlock(position);
+                if (!block.isValid())
+                {
+                    return std::nullopt;
+                }
+
+                const int positionInBlock = position - block.position();
+                const QTextLine line = block.layout()->lineForTextPosition(positionInBlock);
+                if (!line.isValid())
+                {
+                    return std::nullopt;
+                }
+
+                const QPointF blockOrigin = document.documentLayout()->blockBoundingRect(block).topLeft();
+                return QRectF(blockOrigin.x() + line.cursorToX(positionInBlock), blockOrigin.y() + line.y(), caretWidth, line.height());
+            }
+
+            struct TextEditingState
+            {
+                std::optional<int> caret;
+                std::optional<std::pair<int, int>> selection;
+            };
+
+            // The caret is hidden while text is selected.
+            TextEditingState editingState(const PaintIPNode::LocalText* localText)
+            {
+                if (localText == nullptr)
+                {
+                    return {};
+                }
+                return {localText->selection ? std::nullopt : localText->caret, localText->selection};
+            }
+
+            // Text color, plus the selected range highlighted with the system selection color.
+            QAbstractTextDocumentLayout::PaintContext textPaintContext(QTextDocument& document, const QColor& textColor,
+                                                                       std::optional<std::pair<int, int>> selection)
+            {
+                QAbstractTextDocumentLayout::PaintContext paintContext;
+                paintContext.palette.setColor(QPalette::Text, textColor);
+                if (selection)
+                {
+                    QTextCursor cursor(&document);
+                    cursor.setPosition(selection->first);
+                    cursor.setPosition(selection->second, QTextCursor::KeepAnchor);
+                    QTextCharFormat format;
+                    format.setBackground(QGuiApplication::palette().color(QPalette::Highlight));
+                    paintContext.selections.append({cursor, format});
+                }
+                return paintContext;
+            }
+
         } // namespace
 
         void Text::execute(CommandContext& context) const
@@ -851,15 +954,16 @@ namespace IPCore
             Color textColor = isGhostOn ? localCommand->ghostColor : color;
 
             // All text renders via QPainter → QImage → GL texture.
-            // Pre-Qt sessions without fontFamily set use the system default font
-            // at fontSize 24px (the readProp default in compileTextComponent).
-            // Visual tuning for legacy sessions can be done by adjusting those defaults.
+            // Pre-Qt sessions without fontFamily set use the system default font.
+            // Plain Paint::Text (e.g. RVOverlay text) has no fontSize, so derive the
+            // WCS fraction from the legacy ptsize * scale (see PaintIPNode::compileTextComponent).
             const auto* localText = dynamic_cast<const PaintIPNode::LocalText*>(this);
             const std::string& effectiveFontFamily = localText ? localText->fontFamily : "";
-            const float effectiveFontSize = localText ? localText->fontSize : 24.0f;
+            const float effectiveFontSize = localText ? localText->fontSize : ptsize * scale;
             const std::string& effectiveFontWeight = localText ? localText->fontWeight : PaintIPNode::FontWeight::Normal;
             const std::string& effectiveFontStyle = localText ? localText->fontStyle : PaintIPNode::FontStyle::Normal;
             const std::string& effectiveTextDecor = localText ? localText->textDecoration : PaintIPNode::TextDecoration::None;
+            const auto [caret, selection] = editingState(localText);
 
             {
                 const GLFBO* currentFBO = context.currentRender;
@@ -914,26 +1018,35 @@ namespace IPCore
                 qfont.setKerning(false);
                 qfont.setHintingPreference(QFont::PreferVerticalHinting);
 
-                // ── Measure text ──────────────────────────────────────────────
+                // ── Lay out text ──────────────────────────────────────────────
+                // An empty text box still draws its caret.
                 const QString qtext = QString::fromStdString(text);
-                if (qtext.isEmpty())
-                    return;
-                QImage refImg(1, 1, QImage::Format_ARGB32_Premultiplied);
-                QFontMetricsF fm(qfont, &refImg);
-                // For multi-line text, measure each line separately: take the
-                // max advance width and accumulate lineSpacing() per line so
-                // the image is tall enough for all lines.
-                const auto lines = qtext.split('\n');
-                float maxLineWidth = 0.0f;
-                for (const auto& line : lines)
+                if (qtext.isEmpty() && !caret)
                 {
-                    const float lw = line.isEmpty() ? 0.0f : static_cast<float>(fm.horizontalAdvance(line));
-                    if (lw > maxLineWidth)
-                        maxLineWidth = lw;
+                    return;
                 }
-                const int lineCount = std::max(1, static_cast<int>(lines.size()));
-                const int imgW = static_cast<int>(std::ceil(maxLineWidth)) + 4;
-                const int imgH = static_cast<int>(std::ceil(fm.lineSpacing() * lineCount)) + 4;
+                QImage refImg(1, 1, QImage::Format_ARGB32_Premultiplied);
+                QTextDocument document;
+                const float wrapWidthPixels = localText != nullptr ? localText->wrapWidth * fbH : 0.0f;
+                setUpTextDocument(document, qfont, qtext, &refImg, wrapWidthPixels);
+                if (localText != nullptr)
+                {
+                    applyTextRuns(document, localText->runs);
+                }
+
+                // idealWidth() includes italic overhang past the last advance, so
+                // slanted glyphs are not clipped at the right edge of the image.
+                constexpr int kImagePaddingPixels = 4;
+                // 1pt wide, rounded to whole pixels because fillRect is not antialiased
+                const qreal caretWidth = std::max<qreal>(1.0, std::round(context.devicePixelRatio));
+                const std::optional<QRectF> caretArea = caret.has_value() ? caretRect(document, *caret, caretWidth) : std::nullopt;
+                qreal contentWidth = document.idealWidth();
+                if (caretArea.has_value())
+                {
+                    contentWidth = std::max(contentWidth, caretArea->right());
+                }
+                const int imgW = static_cast<int>(std::ceil(contentWidth)) + kImagePaddingPixels;
+                const int imgH = static_cast<int>(std::ceil(document.documentLayout()->documentSize().height())) + kImagePaddingPixels;
 
                 if (imgW <= 0 || imgH <= 0)
                     return;
@@ -943,13 +1056,17 @@ namespace IPCore
                 img.fill(Qt::transparent);
                 {
                     QPainter painter(&img);
-                    painter.setFont(qfont);
-                    auto toQColorComponent = [](float v) { return static_cast<int>(std::max(0.0f, std::min(1.0f, v)) * 255); };
-                    painter.setPen(QColor(toQColorComponent(textColor.x), toQColorComponent(textColor.y), toQColorComponent(textColor.z),
-                                          toQColorComponent(textColor.w)));
                     painter.setRenderHint(QPainter::TextAntialiasing, true);
-                    // Draw at baseline. AlignLeft|AlignVCenter within the padded rect.
-                    painter.drawText(QRectF(0, 0, imgW, imgH), Qt::AlignLeft | Qt::AlignTop, qtext);
+                    constexpr int kMaxColorComponent = 255;
+                    auto toQColorComponent = [](float value)
+                    { return static_cast<int>(std::max(0.0f, std::min(1.0f, value)) * kMaxColorComponent); };
+                    const QColor qtextColor(toQColorComponent(textColor.x), toQColorComponent(textColor.y), toQColorComponent(textColor.z),
+                                            toQColorComponent(textColor.w));
+                    document.documentLayout()->draw(&painter, textPaintContext(document, qtextColor, selection));
+                    if (caretArea)
+                    {
+                        painter.fillRect(*caretArea, qtextColor);
+                    }
                 }
 
                 // ── Upload as GL texture (OpenGL 2.1 compatible) ───────────────
@@ -1000,7 +1117,8 @@ namespace IPCore
                 // appended -- already-typed lines hold their position and new
                 // lines extend the block downward, instead of the whole block
                 // (and every existing line) sliding upward off pos as it grows.
-                const float qyTop = pos.y + ((fbH > 0) ? static_cast<float>(fm.ascent()) / fbH : 0.001f);
+                const float firstLineAscent = static_cast<float>(document.firstBlock().layout()->lineAt(0).ascent());
+                const float qyTop = pos.y + ((fbH > 0) ? firstLineAscent / fbH : 0.001f);
                 const float qy = qyTop - th;
 
                 // Vertices: (x,y, u,v) quads — position + texcoord
@@ -1540,6 +1658,8 @@ namespace IPCore
 
                 CommandContext commandContext(proj, model, fbo, textureFBO, currentFBO, context.glState, context.hasStencil,
                                               context.stencilBox, root->width, root->height);
+
+                commandContext.devicePixelRatio = context.devicePixelRatio;
 
                 //
                 // to speed up the rendering, we execute all consecutive text

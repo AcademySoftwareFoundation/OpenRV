@@ -54,10 +54,10 @@ SET(RV_DEPS_DOCTEST_DOWNLOAD_HASH
 
 # expat https://github.com/libexpat/libexpat
 SET(RV_DEPS_EXPAT_VERSION
-    "2.6.3"
+    "2.11.0"
 )
 SET(RV_DEPS_EXPAT_DOWNLOAD_HASH
-    "985086e206a01e652ca460eb069e4780"
+    "e29333d102bc5b54e95d23f0d09c72d5"
 )
 
 # ffmpeg https://github.com/FFmpeg/FFmpeg
@@ -146,10 +146,10 @@ ENDIF()
 
 # gc https://github.com/ivmai/bdwgc
 SET(RV_DEPS_GC_VERSION
-    "8.2.2"
+    "8.2.12"
 )
 SET(RV_DEPS_GC_DOWNLOAD_HASH
-    "2ca38d05e1026b3426cf6c24ca3a7787"
+    "80bbfcad2323b02b429c3a92d8d56857"
 )
 
 # glew https://github.com/nigels-com/glew
@@ -161,6 +161,21 @@ SET(RV_DEPS_GLEW_DOWNLOAD_HASH
 )
 SET(RV_DEPS_GLEW_VERSION_LIB
     "2.3.1"
+)
+
+# vulkan https://github.com/KhronosGroup/Vulkan-Headers + https://github.com/KhronosGroup/Vulkan-Loader
+SET(RV_DEPS_VULKAN_VERSION
+    "1.4.350.0"
+)
+SET(RV_DEPS_VULKAN_HEADERS_DOWNLOAD_HASH
+    "74d68465ca2ef442397dc159edaa3b9c"
+)
+SET(RV_DEPS_VULKAN_LOADER_DOWNLOAD_HASH
+    "6ec91c673b48bbdffc923cce9d6a1a85"
+)
+# libvulkan.so SONAME major (libvulkan.so.1)
+SET(RV_DEPS_VULKAN_VERSION_LIB
+    "1"
 )
 
 # imgui https://github.com/pthom/imgui
@@ -196,6 +211,14 @@ SET(RV_DEPS_JPEGTURBO_VERSION_LIB
     "62.3.0"
 )
 
+# nlohmann_json https://github.com/nlohmann/json
+SET(RV_DEPS_NLOHMANN_JSON_VERSION
+    "3.12.0"
+)
+SET(RV_DEPS_NLOHMANN_JSON_DOWNLOAD_HASH
+    "e155202b2a589137f6804724bd182f12"
+)
+
 # oiio https://github.com/AcademySoftwareFoundation/OpenImageIO
 SET(RV_DEPS_OIIO_VERSION
     "3.1.12.0"
@@ -214,10 +237,10 @@ SET(RV_DEPS_OPENJPEG_DOWNLOAD_HASH
 
 # openjph https://github.com/aous72/OpenJPH
 SET(RV_DEPS_OPENJPH_VERSION
-    "0.23.1"
+    "0.33.0"
 )
 SET(RV_DEPS_OPENJPH_DOWNLOAD_HASH
-    "7359c6516616ff2a0440c90b784c1302"
+    "ff4b1fd07374ba4ac3cfd4915661827a"
 )
 
 # otio https://github.com/AcademySoftwareFoundation/OpenTimelineIO
@@ -255,10 +278,10 @@ SET(RV_DEPS_RAW_VERSION_LIB
 
 # spdlog https://github.com/gabime/spdlog
 SET(RV_DEPS_SPDLOG_VERSION
-    "1.11.0"
+    "1.17.0"
 )
 SET(RV_DEPS_SPDLOG_DOWNLOAD_HASH
-    "cd620e0f103737a122a3b6539bd0a57a"
+    "f0d8dd02539fe609bdfd42c0549fe28d"
 )
 
 # tiff https://gitlab.com/libtiff/libtiff

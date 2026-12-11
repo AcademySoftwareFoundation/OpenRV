@@ -18,15 +18,87 @@
 #include <RvCommon/RvDocument.h>
 #include <RvApp/Options.h>
 #include <IPCore/Session.h>
+#include <IPCore/ImageRenderer.h>
 #include <QtWidgets/QVBoxLayout>
+#include <QtGui/QResizeEvent>
+#include <QtGui/QCursor>
+#include <QtCore/QEvent>
+#include <QtCore/QCoreApplication>
 #include <QOpenGLContext>
 #include <QTimer>
 #include <iostream>
 #include <sstream>
+#include <cstdlib>
+
+#ifdef PLATFORM_LINUX
+#include <QtGui/QGuiApplication>
+//  X11 headers define macros such as None and Bool: keep them last.
+#include <GL/glx.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
 
 namespace Rv
 {
     using namespace std;
+
+    std::string glDebugEnvOrUnset(const char* name)
+    {
+        const char* value = std::getenv(name);
+        return value ? value : "<unset>";
+    }
+
+#ifdef PLATFORM_LINUX
+    namespace
+    {
+        //
+        //  Qt does not update QSurfaceFormat::swapBehavior() from the GLX
+        //  visual it picks, so ask the X server which visual the window got.
+        //  Returns false when it cannot tell (e.g. not on the xcb platform).
+        //
+        bool isSingleBufferedX11Window(const QWindow* window)
+        {
+            const auto* x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+            Display* display = x11 != nullptr ? x11->display() : nullptr;
+            if (display == nullptr)
+            {
+                return false;
+            }
+
+            XWindowAttributes attributes{};
+            if (XGetWindowAttributes(display, static_cast<::Window>(window->winId()), &attributes) == 0)
+            {
+                return false;
+            }
+
+            XVisualInfo visualTemplate{};
+            visualTemplate.visualid = XVisualIDFromVisual(attributes.visual);
+            int visualCount = 0;
+            XVisualInfo* visualInfo = XGetVisualInfo(display, VisualIDMask, &visualTemplate, &visualCount);
+            if (visualInfo == nullptr)
+            {
+                return false;
+            }
+
+            int doubleBuffered = 0;
+            const bool queried = glXGetConfig(display, visualInfo, GLX_DOUBLEBUFFER, &doubleBuffered) == 0;
+            XFree(visualInfo);
+            return queried && doubleBuffered == 0;
+        }
+    } // namespace
+#endif
+
+    std::string glDebugFormatSummary(const QSurfaceFormat& format)
+    {
+        ostringstream out;
+        out << "rgba " << format.redBufferSize() << " " << format.greenBufferSize() << " " << format.blueBufferSize() << " "
+            << (format.alphaBufferSize() <= 0 ? 0 : format.alphaBufferSize());
+        out << ", depth " << format.depthBufferSize() << ", stencil " << format.stencilBufferSize();
+        out << ", swapInterval " << format.swapInterval();
+        out << ", stereo " << (format.stereo() ? "true" : "false");
+        out << ", major.minor " << format.majorVersion() << "." << format.minorVersion();
+        return out.str();
+    }
 
     GLView::GLView(QWidget* parent, QOpenGLContext* sharedContext, RvDocument* doc, bool stereo, bool vsync, bool doubleBuffer, int red,
                    int green, int blue, int alpha, bool noResize)
@@ -62,6 +134,28 @@ namespace Rv
         //  is shown, so the surface must exist by then.
         //
         m_glWindow->create();
+
+#ifdef PLATFORM_LINUX
+        //
+        //  Qt's GLX config search drops double buffering before it drops
+        //  alpha. On a deep-color X screen (Depth 30) with no window visual
+        //  that has 8 alpha bits, an 8-bit request then lands on a
+        //  single-buffered visual and the viewport flickers black. Trade the
+        //  alpha channel for double buffering. The format set here is also
+        //  used if Qt later recreates the native window.
+        //
+        if (doubleBuffer && alpha > 0 && isSingleBufferedX11Window(m_glWindow))
+        {
+            if (IPCore::ImageRenderer::debugGpu())
+            {
+                cout << "INFO: GLView got a single-buffered surface, recreating it without alpha\n";
+            }
+
+            m_glWindow->destroy();
+            m_glWindow->setFormat(rvGLFormat(stereo, vsync, doubleBuffer, red, green, blue, 0));
+            m_glWindow->create();
+        }
+#endif
 
         QVBoxLayout* layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -140,6 +234,27 @@ namespace Rv
         }
 
         delete m_videoDevice;
+    }
+
+    void GLView::resizeEvent(QResizeEvent* event)
+    {
+        QWidget::resizeEvent(event);
+
+        //  Notify RV of the view's logical size change
+
+        if (!isVisible() || event->oldSize().width() == -1 || event->oldSize().height() == -1)
+        {
+            return;
+        }
+
+        IPCore::Session* session = (m_doc != nullptr) ? m_doc->session() : nullptr;
+        if (session != nullptr)
+        {
+            ostringstream contents;
+            contents << event->oldSize().width() << " " << event->oldSize().height() << "|" << event->size().width() << " "
+                     << event->size().height();
+            session->userGenericEvent("view-resized", contents.str());
+        }
     }
 
     void GLView::showEvent(QShowEvent* event)
@@ -304,6 +419,21 @@ namespace Rv
             m_doc->session()->askForRedraw();
     }
 
+    void GLView::ensureViewportContext()
+    {
+        if (!m_glWindow || m_glWindow->isValid())
+        {
+            return;
+        }
+
+        // Qt only creates the context from the first resize or paint event, which for an
+        // embedded window arrives after RV's startup GL setup. Send the resize ourselves.
+        m_glWindow->create();
+
+        QResizeEvent event(m_glWindow->size(), QSize());
+        QCoreApplication::sendEvent(m_glWindow, &event);
+    }
+
     QOpenGLContext* GLView::context() const { return m_glWindow ? m_glWindow->context() : nullptr; }
 
     QSurfaceFormat GLView::format() const { return m_glWindow ? m_glWindow->format() : QSurfaceFormat(); }
@@ -333,6 +463,32 @@ namespace Rv
     {
         if (m_glWindow)
             m_glWindow->stopProcessingEvents();
+    }
+
+    bool GLView::eventFilter(QObject* object, QEvent* event) { return m_glWindow != nullptr && m_glWindow->eventFilter(object, event); }
+
+    bool GLView::event(QEvent* event)
+    {
+        //
+        //  The viewport renders in a native QWindow embedded through
+        //  createWindowContainer(), and Qt does not propagate a widget's cursor
+        //  to an embedded window. Forward it so QWidget::setCursor() /
+        //  unsetCursor() on the view -- whichever pointer type the caller holds
+        //  (e.g. RvDocument::viewWidget()) -- reaches the surface under the mouse.
+        //
+        if (event->type() == QEvent::CursorChange && m_glWindow != nullptr)
+        {
+            if (testAttribute(Qt::WA_SetCursor))
+            {
+                m_glWindow->setCursor(cursor());
+            }
+            else
+            {
+                m_glWindow->unsetCursor();
+            }
+        }
+
+        return QWidget::event(event);
     }
 
     bool GLView::firstPaintCompleted() const { return m_glWindow && m_glWindow->firstPaintCompleted(); }
@@ -380,6 +536,11 @@ namespace Rv
         }
 
         fmt.setSwapInterval(vsync ? 1 : 0);
+
+        if (IPCore::ImageRenderer::debugGpu())
+        {
+            cout << "INFO: GLView requested QSurfaceFormat: " << glDebugFormatSummary(fmt) << endl;
+        }
 
         return fmt;
     }

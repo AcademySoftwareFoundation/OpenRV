@@ -8,11 +8,13 @@
 #include <IPCore/IPNode.h>
 #include <IPCore/PaintCommand.h>
 #include <TwkMath/Color.h>
-#include <TwkPaint/Smoother.h>
 #include <TwkPaint/StampPath.h>
 #include <map>
 #include <memory>
+#include <optional>
+#include <ostream>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace IPCore
@@ -62,22 +64,32 @@ namespace IPCore
 
             bool ghostOn{};
             TwkMath::Col4f ghostColor{Color(0.0)};
+
+        protected:
+            void hashGhostState(std::ostream& ostream) const;
         };
 
-        class LocalPolyLine
-            : public Paint::PolyLine
+        template <typename Base>
+        class LocalPaintCommand
+            : public Base
             , public LocalCommand
+        {
+        public:
+            LocalPaintCommand() = default;
+
+            void hash(std::ostream& ostream) const override
+            {
+                Base::hash(ostream);
+                hashGhostState(ostream);
+            }
+        };
+
+        class LocalPolyLine : public LocalPaintCommand<Paint::PolyLine>
         {
         public:
             LocalPolyLine() = default;
 
-            // ── Ribbon brush state ────────────────────────────────────────────
-            // Physics-based input smoother — persistent across compilePenComponent()
-            // calls so that velocity/acceleration state accumulates correctly during
-            // live drawing. Reset to nullptr at the start of each new stroke.
-            std::unique_ptr<TwkPaint::SmoothInterpolate2D> inputSmoother;
-
-            // Number of raw input points already fed through the smoother.
+            // Number of raw input points already fed to stampPlacer.
             size_t rawPointsSmoothed{0};
 
             // ── Stamp brush state ─────────────────────────────────────────────
@@ -111,9 +123,23 @@ namespace IPCore
             static constexpr const char* Underline = "underline";
         };
 
-        class LocalText
-            : public Paint::Text
-            , public LocalCommand
+        // Style bits of a text run, shared with annotate_beta's TextStyle
+        struct TextRunFlags
+        {
+            static constexpr int kBold{1 << 0};
+            static constexpr int kItalic{1 << 1};
+            static constexpr int kUnderline{1 << 2};
+        };
+
+        // Range of a text component styled differently from its base font
+        struct TextRun
+        {
+            int start{0}; // UTF-16 offset
+            int length{0};
+            int flags{0}; // TextRunFlags bits
+        };
+
+        class LocalText : public LocalPaintCommand<Paint::Text>
         {
         public:
             LocalText() = default;
@@ -124,45 +150,29 @@ namespace IPCore
             std::string fontWeight{FontWeight::Normal};
             std::string fontStyle{FontStyle::Normal};
             std::string textDecoration{TextDecoration::None};
+            // Editing caret as a QTextCursor position (UTF-16 code units), not an index into the UTF-8 text.
+            // Only set while the text box is being edited.
+            std::optional<int> caret;
+            // Selected range [start, end) as QTextCursor positions (UTF-16 code units). Only set while text is selected.
+            std::optional<std::pair<int, int>> selection;
+            std::vector<TextRun> runs;
+            // Line width in the same WCS units as fontSize, 0 for no wrapping
+            float wrapWidth{0.0f};
 
-            void hash(std::ostream& o) const override;
+            void hash(std::ostream& ostream) const override;
         };
 
         /// Axis-aligned rectangle
-        class LocalRect
-            : public Paint::ShapeRect
-            , public LocalCommand
-        {
-        public:
-            LocalRect() = default;
-        };
+        using LocalRect = LocalPaintCommand<Paint::ShapeRect>;
 
         /// Axis-aligned ellipse
-        class LocalEllipse
-            : public Paint::ShapeEllipse
-            , public LocalCommand
-        {
-        public:
-            LocalEllipse() = default;
-        };
+        using LocalEllipse = LocalPaintCommand<Paint::ShapeEllipse>;
 
         /// Arrow with shaft and arrowhead at endPos
-        class LocalArrow
-            : public Paint::ShapeArrow
-            , public LocalCommand
-        {
-        public:
-            LocalArrow() = default;
-        };
+        using LocalArrow = LocalPaintCommand<Paint::ShapeArrow>;
 
         /// Straight line with no arrowhead
-        class LocalLine
-            : public Paint::ShapeLine
-            , public LocalCommand
-        {
-        public:
-            LocalLine() = default;
-        };
+        using LocalLine = LocalPaintCommand<Paint::ShapeLine>;
 
         using Vec4 = TwkMath::Vec4f;
         using Vec3 = TwkMath::Vec3f;

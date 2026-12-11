@@ -1,82 +1,77 @@
-# Copyright (c) 2025 Autodesk, Inc. All Rights Reserved.
+# Copyright (c) 2026 Autodesk, Inc. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
+
+import math
+from functools import partial
 
 from rv import commands, extra_commands, rvtypes, qtutils
 
-try:
-    from PySide2 import QtCore, QtWidgets, QtGui
-except ImportError:
-    from PySide6 import QtCore, QtWidgets, QtGui
+from OpenGL import GL, GLU
+from PySide6 import QtCore, QtWidgets, QtGui
 
-from annotate_beta_widget import (
-    AnnotateToolbarDockWidget,
-    TOOL_PEN,
-    TOOL_TEXT,
-    TOOL_AIRBRUSH,
-    TOOL_ERASER,
-    TOOL_EYEDROPPER,
-    COLOR_MOD_ADDITIVE,
-    COLOR_MOD_DARKEN,
-)
-from annotate_beta_engine import AnnotateDrawEngine, TABLE_NAME, _DRAWING_TOOLS
+import annotate_beta_constants as constants
+import annotate_beta_paint as paint
+from annotate_beta_engine import AnnotateDrawEngine, DrawSettings, ToolState
+from annotate_beta_widget import AnnotateToolbarDockWidget
 
-_DEFAULT_COLOUR_HEX = "#ffdc00"
-_DEFAULT_SIZE = 32
-_DEFAULT_OPACITY = 50
+# The last dot lands on the first, closing the loop like the Mu package.
+_RING_DOT_COUNT = 21
+_RING_ANGLES = [math.tau * step / (_RING_DOT_COUNT - 1) for step in range(_RING_DOT_COUNT)]
+_RING_DOT_SIZE = 3.0
 
-_SETTINGS_GROUP = "AnnotateBeta"
-_ALL_TOOLS = ("cursor", "pen", "airbrush", "eraser", "rect", "circle", "arrow", "line", "text", "eyedropper")
+_TOOL_CURSORS = {constants.Tool.CURSOR: QtCore.Qt.ArrowCursor, constants.Tool.TEXT: QtCore.Qt.IBeamCursor}
+
+
+def _set_tool_cursor(tool):
+    commands.setCursor(_TOOL_CURSORS.get(tool, QtCore.Qt.CrossCursor).value)
+
+
+def _menu_state(checked):
+    return commands.CheckedMenuState if checked else commands.NeutralMenuState
 
 
 class AnnotateBetaMode(rvtypes.MinorMode):
     def __init__(self):
-        rvtypes.MinorMode.__init__(self)
+        super().__init__()
 
         self._dock = None
+        self._dock_area = QtCore.Qt.LeftDockWidgetArea
+        self._top_level = True
         self._shape_table_pushed = False
 
-        # Current tool state — drawing engine reads these
-        self._tool = TOOL_PEN
-        self._colour = QtGui.QColor(_DEFAULT_COLOUR_HEX)
-        self._size = _DEFAULT_SIZE
-        self._opacity = _DEFAULT_OPACITY
-        self._filled = False
-        self._font_family = "Helvetica"
-        self._font_size = "medium"
-        self._font_bold = False
-        self._font_italic = False
-        self._font_underline = False
-        self._color_modifier = "normal"
-        self._eraser_brush = "circle"  # "circle" = hard, "gauss" = soft
+        self._settings = DrawSettings(tool_states={})
+        self._link_tool_colors = False
+        self._auto_save_settings = True
 
-        # Paint node override set via set-current-annotate-mode-node.
-        # When non-empty, the engine uses this node instead of metaEvaluate so that
-        # RV-drawn annotations land on the annotation source group's RVPaint node
-        # rather than the local pipeline node.
-        self._preferred_paint_node = ""
+        self._engine = AnnotateDrawEngine(
+            self._settings, self._update_history_buttons, self._hide_color_picker, self._sample_eyedropper
+        )
 
-        # Configure settings — match old annotate_mode.mu defaults
-        self._store_on_src = False  # "Draw On Source When Possible"
-        self._auto_mark = False  # "Automatically Mark Annotated Frames"
-        self._link_tool_colors = False  # "Unique Color For Each Tool" = NOT linked
-        self._sync_whole_strokes = True  # True = batch stroke; False = send each point live
-        self._sync_auto_start = False  # "Start Automatically During Sync"
-        self._scale_brush = True  # "Brush Size Relative to View"
-        self._auto_save_settings = True  # "Always Save Settings as Defaults On Exit"
-
-        # Per-tool state memory — keyed by tool identifier.
-        self._tool_colours = {}
-        self._tool_sizes = {}
-        self._tool_opacities = {}
-        self._tool_color_modifiers = {}
-
-        self._engine = AnnotateDrawEngine(self)
-
+        # sortKey "z" (same as the legacy annotate_mode) orders this mode's global table
+        # below widgets such as the timeline, so their bounding boxes take pointer
+        # events first and every tool can scrub.
         self.init(
-            "annotate_beta_mode",
-            self.global_bindings,
-            [],  # no global pointer bindings — only the named table below
+            constants.MODE_NAME,
+            self.global_bindings + self._engine.pointer_bindings,
+            [],
             self.menu,
+            "z",
+        )
+
+        commands.bind("default", "global", "session-clear-everything", self._on_session_clear, "Clear annotate history")
+        commands.bind(
+            "default",
+            "global",
+            "remote-annotate-clear-frame",
+            self._on_remote_clear_frame,
+            "Drop frame annotate history",
+        )
+        commands.bind(
+            "default",
+            "global",
+            "remote-annotate-clear-all-frames",
+            self._on_remote_clear_all_frames,
+            "Drop annotate history",
         )
 
         # Register the named event table AFTER init() so mode name is set.
@@ -89,23 +84,75 @@ class AnnotateBetaMode(rvtypes.MinorMode):
     # ------------------------------------------------------------------
 
     def activate(self):
-        rvtypes.MinorMode.activate(self)
+        super().activate()
         commands.sendInternalEvent("annotate-mode-activated", "")
-        # Re-push the event table in case the mode was deactivated by a view change.
-        if self._tool in _DRAWING_TOOLS:
+        # deactivate() pops the event table, so push it again.
+        if self._settings.tool in constants.DRAWING_TOOLS:
             self._push_shape_table()
 
+        _set_tool_cursor(self._settings.tool)
         self._update_tool_availability()
-        self._update_undo_redo_buttons()
+        self._engine.sync_paint_nodes()
+        self._update_history_buttons()
+        paint.set_tags()
 
     def deactivate(self):
+        commands.setCursor(QtCore.Qt.ArrowCursor.value)
+        self._engine.hide_brush_ring()
         self._pop_shape_table()
         self._engine.commit_text_if_active()
         self._dock.toolbar_widget.hide_popups()
+        self._dock.toolbar_widget.hide_color_dialog()
         self._dock.hide()
+
         if self._auto_save_settings:
             self._save_configure_settings()
-        rvtypes.MinorMode.deactivate(self)
+            self._save_dock_settings()
+
+        paint.remove_tags()
+        super().deactivate()
+
+    def render(self, event):
+        ring = self._engine.brush_ring()
+        if ring is None:
+            return
+        (x, y), radius = ring
+        color = self._settings.tool_state.color
+
+        GL.glPushAttrib(
+            GL.GL_ENABLE_BIT | GL.GL_CURRENT_BIT | GL.GL_POINT_BIT | GL.GL_COLOR_BUFFER_BIT | GL.GL_TRANSFORM_BIT
+        )
+        GL.glMatrixMode(GL.GL_PROJECTION)
+        GL.glPushMatrix()
+        GL.glLoadIdentity()
+        width, height = event.domain()
+        if event.domainVerticalFlip():
+            GLU.gluOrtho2D(0.0, width - 1, height - 1, 0.0)
+        else:
+            GLU.gluOrtho2D(0.0, width - 1, 0.0, height - 1)
+        GL.glMatrixMode(GL.GL_MODELVIEW)
+        GL.glPushMatrix()
+        GL.glLoadIdentity()
+
+        # No blending, like the Mu ring on unpainted frames, so smoothed dots keep full color over light images.
+        GL.glDisable(GL.GL_BLEND)
+        GL.glEnable(GL.GL_POINT_SMOOTH)
+        GL.glPointSize(_RING_DOT_SIZE * commands.devicePixelRatio())
+        GL.glBegin(GL.GL_POINTS)
+        for angle in _RING_ANGLES:
+            point_x = x + math.sin(angle) * radius
+            point_y = y + math.cos(angle) * radius
+            # Black then the tool color, so the ring shows on light and dark images.
+            GL.glColor4f(0.0, 0.0, 0.0, 1.0)
+            GL.glVertex2f(point_x, point_y)
+            GL.glColor4f(color.redF(), color.greenF(), color.blueF(), 1.0)
+            GL.glVertex2f(point_x, point_y)
+        GL.glEnd()
+
+        GL.glPopMatrix()
+        GL.glMatrixMode(GL.GL_PROJECTION)
+        GL.glPopMatrix()
+        GL.glPopAttrib()
 
     # ------------------------------------------------------------------
     # Event table push / pop
@@ -113,7 +160,7 @@ class AnnotateBetaMode(rvtypes.MinorMode):
 
     def _push_shape_table(self):
         if not self._shape_table_pushed:
-            commands.pushEventTable(TABLE_NAME)
+            commands.pushEventTable(constants.EVENT_TABLE_NAME)
             self._shape_table_pushed = True
 
     def _pop_shape_table(self):
@@ -125,166 +172,139 @@ class AnnotateBetaMode(rvtypes.MinorMode):
     # Settings persistence
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _read(group, key, default):
-        """readSettings wrapper that handles None returns and missing-key exceptions."""
-        try:
-            val = commands.readSettings(group, key, default)
-            return val if val is not None else default
-        except Exception:
-            return default
-
     def _load_settings(self):
-        """Read per-tool state from RV settings and apply to the in-memory dicts and widget."""
-        g = _SETTINGS_GROUP
-        for tool in _ALL_TOOLS:
-            hex_col = self._read(g, f"{tool}_colour", _DEFAULT_COLOUR_HEX)
-            colour = QtGui.QColor(hex_col)
-            self._tool_colours[tool] = colour if colour.isValid() else QtGui.QColor(_DEFAULT_COLOUR_HEX)
-            self._tool_sizes[tool] = int(self._read(g, f"{tool}_size", _DEFAULT_SIZE))
-            self._tool_opacities[tool] = int(self._read(g, f"{tool}_opacity", _DEFAULT_OPACITY))
-            self._tool_color_modifiers[tool] = self._read(g, f"{tool}_color_modifier", "normal")
+        """Read the persisted state from RV settings and show it in the widget."""
+        for tool in constants.Tool:
+            color = QtGui.QColor(
+                commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_color", constants.DEFAULT_COLOR)
+            )
+            self._settings.tool_states[tool] = ToolState(
+                color=color if color.isValid() else QtGui.QColor(constants.DEFAULT_COLOR),
+                size=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_size", constants.DEFAULT_SIZE),
+                opacity=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_opacity", constants.DEFAULT_OPACITY),
+                color_modifier=commands.readSettings(
+                    constants.SETTINGS_GROUP, f"{tool}_color_modifier", constants.ColorModifier.NORMAL
+                ),
+                filled=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_filled", False),
+            )
 
-        saved_tool = self._read(g, "active_tool", TOOL_PEN)
-        if saved_tool in _ALL_TOOLS:
-            self._tool = saved_tool
+        saved_tool = commands.readSettings(constants.SETTINGS_GROUP, "active_tool", constants.Tool.PEN)
+        if saved_tool in self._settings.tool_states:
+            self._settings.tool = saved_tool
 
-        self._eraser_brush = self._read(g, "eraser_brush", "circle")
+        self._settings.eraser_brush = commands.readSettings(
+            constants.SETTINGS_GROUP, "eraser_brush", constants.EraserBrush.HARD
+        )
 
-        self._font_family = self._read(g, "font_family", "Helvetica")
-        self._font_size = self._read(g, "font_size", "medium")
-        self._font_bold = bool(self._read(g, "font_bold", False))
-        self._font_italic = bool(self._read(g, "font_italic", False))
-        self._font_underline = bool(self._read(g, "font_underline", False))
+        self._settings.font_family = commands.readSettings(
+            constants.SETTINGS_GROUP, "font_family", constants.DEFAULT_FONT_FAMILY
+        )
+        font_size = commands.readSettings(constants.SETTINGS_GROUP, "font_size", constants.DEFAULT_FONT_SIZE)
+        # A size saved by an earlier version as "small", "medium" or "large" reads back as 0.
+        if font_size < constants.FONT_SIZE_MIN:
+            font_size = constants.DEFAULT_FONT_SIZE
+        self._settings.font_size = min(constants.FONT_SIZE_MAX, font_size)
+        self._settings.font_bold = commands.readSettings(constants.SETTINGS_GROUP, "font_bold", False)
+        self._settings.font_italic = commands.readSettings(constants.SETTINGS_GROUP, "font_italic", False)
+        self._settings.font_underline = commands.readSettings(constants.SETTINGS_GROUP, "font_underline", False)
 
         # Configure settings
-        self._store_on_src = bool(self._read(g, "cfg_store_on_src", False))
-        self._auto_mark = bool(self._read(g, "cfg_auto_mark", False))
-        self._link_tool_colors = bool(self._read(g, "cfg_link_tool_colors", False))
-        self._sync_whole_strokes = bool(self._read(g, "cfg_sync_whole_strokes", True))
-        self._scale_brush = bool(self._read(g, "cfg_scale_brush", True))
-        self._auto_save_settings = bool(self._read(g, "cfg_auto_save_settings", True))
-        self._sync_auto_start = self._read_sync_auto_start()
+        self._settings.store_on_source = commands.readSettings(constants.SETTINGS_GROUP, "store_on_source", False)
+        self._settings.auto_mark = commands.readSettings(constants.SETTINGS_GROUP, "auto_mark", False)
+        self._link_tool_colors = commands.readSettings(constants.SETTINGS_GROUP, "link_tool_colors", False)
+        self._settings.sync_whole_strokes = commands.readSettings(constants.SETTINGS_GROUP, "sync_whole_strokes", False)
+        self._settings.scale_brush = commands.readSettings(constants.SETTINGS_GROUP, "scale_brush", True)
+        self._auto_save_settings = commands.readSettings(constants.SETTINGS_GROUP, "auto_save_settings", True)
 
-        # Apply the saved state for the active tool to the live variables and widget.
-        self._colour = QtGui.QColor(self._tool_colours.get(self._tool, QtGui.QColor(_DEFAULT_COLOUR_HEX)))
-        self._size = self._tool_sizes.get(self._tool, _DEFAULT_SIZE)
-        self._opacity = self._tool_opacities.get(self._tool, _DEFAULT_OPACITY)
-        self._color_modifier = self._tool_color_modifiers.get(self._tool, "normal")
-
-        w = self._dock.toolbar_widget
-        w.strip.set_active_tool(self._tool)
-        w.panel.set_page_for_tool(self._tool)
-        w.set_colour(self._colour)
-        w.set_size(self._size)
-        w.set_opacity(self._opacity)
-        w.panel.set_color_modifier(self._color_modifier)
-        w.panel.set_eraser_brush(self._eraser_brush)
-        w.panel.set_font_family(self._font_family)
-        w.panel.set_font_size(self._font_size)
-        w.panel.set_bold(self._font_bold)
-        w.panel.set_italic(self._font_italic)
-        w.panel.set_underline(self._font_underline)
+        toolbar = self._dock.toolbar_widget
+        toolbar.strip.set_active_tool(self._settings.tool)
+        toolbar.panel.set_page_for_tool(self._settings.tool)
+        toolbar.panel.set_eraser_brush(self._settings.eraser_brush)
+        brush = toolbar.panel.brush()
+        if brush is not None:
+            self._settings.brush_name, self._settings.brush_values = brush
+        toolbar.panel.set_font_family(self._settings.font_family)
+        toolbar.panel.set_font_size(self._settings.font_size)
+        toolbar.panel.set_bold(self._settings.font_bold)
+        toolbar.panel.set_italic(self._settings.font_italic)
+        toolbar.panel.set_underline(self._settings.font_underline)
+        self._show_tool_state()
 
     def _save_tool_state(self, tool):
-        """Persist colour/size/opacity for one tool."""
-        g = _SETTINGS_GROUP
-        colour = self._tool_colours.get(tool, QtGui.QColor(_DEFAULT_COLOUR_HEX))
-        try:
-            commands.writeSettings(g, f"{tool}_colour", colour.name())
-            commands.writeSettings(g, f"{tool}_size", self._tool_sizes.get(tool, _DEFAULT_SIZE))
-            commands.writeSettings(g, f"{tool}_opacity", self._tool_opacities.get(tool, _DEFAULT_OPACITY))
-            commands.writeSettings(g, f"{tool}_color_modifier", self._tool_color_modifiers.get(tool, "normal"))
-        except Exception as e:
-            print(f"[annotate_beta] settings write error: {e}")
+        state = self._settings.tool_states[tool]
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_color", state.color.name())
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_size", state.size)
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_opacity", state.opacity)
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_color_modifier", state.color_modifier)
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_filled", state.filled)
+
+    def _show_tool_state(self):
+        state = self._settings.tool_state
+        toolbar = self._dock.toolbar_widget
+        toolbar.set_color(state.color)
+        toolbar.set_size(state.size)
+        toolbar.set_opacity(state.opacity)
+        toolbar.set_filled(state.filled)
+        toolbar.panel.set_color_modifier(state.color_modifier)
 
     def _save_configure_settings(self):
-        """Persist Configure submenu settings."""
-        g = _SETTINGS_GROUP
-        try:
-            commands.writeSettings(g, "cfg_store_on_src", self._store_on_src)
-            commands.writeSettings(g, "cfg_auto_mark", self._auto_mark)
-            commands.writeSettings(g, "cfg_link_tool_colors", self._link_tool_colors)
-            commands.writeSettings(g, "cfg_sync_whole_strokes", self._sync_whole_strokes)
-            commands.writeSettings(g, "cfg_scale_brush", self._scale_brush)
-            commands.writeSettings(g, "cfg_auto_save_settings", self._auto_save_settings)
-        except Exception as e:
-            print(f"[annotate_beta] configure settings write error: {e}")
+        commands.writeSettings(constants.SETTINGS_GROUP, "store_on_source", self._settings.store_on_source)
+        commands.writeSettings(constants.SETTINGS_GROUP, "auto_mark", self._settings.auto_mark)
+        commands.writeSettings(constants.SETTINGS_GROUP, "link_tool_colors", self._link_tool_colors)
+        commands.writeSettings(constants.SETTINGS_GROUP, "sync_whole_strokes", self._settings.sync_whole_strokes)
+        commands.writeSettings(constants.SETTINGS_GROUP, "scale_brush", self._settings.scale_brush)
+        commands.writeSettings(constants.SETTINGS_GROUP, "auto_save_settings", self._auto_save_settings)
 
-    def _read_sync_auto_start(self):
-        """Return True if this mode is in the Sync extraModes list."""
-        try:
-            modes = self._read("Sync", "extraModes", [])
-            if isinstance(modes, str):
-                modes = [modes] if modes else []
-            return "annotate_beta_mode" in modes
-        except Exception:
-            return False
-
-    def _toggle_sync_auto_start(self):
-        """Add or remove this mode from the Sync extraModes list."""
-        try:
-            modes = self._read("Sync", "extraModes", [])
-            if isinstance(modes, str):
-                modes = [modes] if modes else []
-            else:
-                modes = list(modes)
-            name = "annotate_beta_mode"
-            if name in modes:
-                modes.remove(name)
-                self._sync_auto_start = False
-            else:
-                modes.append(name)
-                self._sync_auto_start = True
-            commands.writeSettings("Sync", "extraModes", modes)
-        except Exception as e:
-            print(f"[annotate_beta] sync auto-start toggle error: {e}")
+    def _save_dock_settings(self):
+        commands.writeSettings(constants.SETTINGS_GROUP, "dock_area", self._dock_area.value)
+        commands.writeSettings(constants.SETTINGS_GROUP, "top_level", self._top_level)
 
     # ------------------------------------------------------------------
     # Dock creation
     # ------------------------------------------------------------------
 
     def _create_dock(self):
-        sw = qtutils.sessionWindow()
-        self._dock = AnnotateToolbarDockWidget(sw)
-        # Hide the native title bar while docked (we have our own Draw header).
-        # Restore it when floating so the user can drag the window.
-        self._dock.setTitleBarWidget(QtWidgets.QWidget())
-        self._dock.topLevelChanged.connect(self._on_dock_top_level_changed)
-        sw.addDockWidget(QtCore.Qt.RightDockWidgetArea, self._dock)
-        self._dock.hide()  # Start hidden; user opens via Annotation menu
-        sw.resizeDocks([self._dock], [115], QtCore.Qt.Horizontal)
+        session_window = qtutils.sessionWindow()
+        self._dock = AnnotateToolbarDockWidget(session_window)
+        self._dock.close_requested.connect(self._on_close_requested)
 
-        for existing in sw.findChildren(QtWidgets.QDockWidget):
+        self._dock.dockLocationChanged.connect(self._on_dock_location_changed)
+        self._dock_area = QtCore.Qt.DockWidgetArea(
+            commands.readSettings(constants.SETTINGS_GROUP, "dock_area", QtCore.Qt.LeftDockWidgetArea.value)
+        )
+
+        self._dock.topLevelChanged.connect(self._on_top_level_changed)
+        self._top_level = commands.readSettings(constants.SETTINGS_GROUP, "top_level", True)
+
+        session_window.addDockWidget(self._dock_area, self._dock)
+        session_window.resizeDocks([self._dock], [115], QtCore.Qt.Horizontal)
+
+        for existing in session_window.findChildren(QtWidgets.QDockWidget):
             if existing is self._dock:
                 continue
-            if sw.dockWidgetArea(existing) == QtCore.Qt.RightDockWidgetArea:
-                sw.tabifyDockWidget(existing, self._dock)
+            if session_window.dockWidgetArea(existing) == self._dock_area:
+                session_window.tabifyDockWidget(existing, self._dock)
                 break
 
-        w = self._dock.toolbar_widget
-        w.tool_changed.connect(self._on_tool_changed)
-        w.colour_changed.connect(self._on_colour_changed)
-        w.size_changed.connect(self._on_size_changed)
-        w.opacity_changed.connect(self._on_opacity_changed)
-        w.filled_changed.connect(self._on_filled_changed)
-        w.font_family_changed.connect(self._on_font_family_changed)
-        w.font_size_changed.connect(self._on_font_size_changed)
-        w.font_bold_changed.connect(self._on_font_bold_changed)
-        w.font_italic_changed.connect(self._on_font_italic_changed)
-        w.font_underline_changed.connect(self._on_font_underline_changed)
-        w.undo_requested.connect(self._on_undo)
-        w.redo_requested.connect(self._on_redo)
-        w.clear_requested.connect(self._on_clear)
-        w.clear_all_requested.connect(self._on_clear_all)
-        w.close_requested.connect(self._on_close_requested)
-        w.dock_requested.connect(self._on_dock_requested)
-        w.color_modifier_changed.connect(self._on_color_modifier_changed)
-        w.eraser_brush_changed.connect(self._on_eraser_brush_changed)
+        toolbar = self._dock.toolbar_widget
+        toolbar.tool_changed.connect(self._on_tool_changed)
+        toolbar.color_changed.connect(self._on_color_changed)
+        toolbar.size_changed.connect(partial(self._on_tool_state_changed, "size"))
+        toolbar.opacity_changed.connect(partial(self._on_tool_state_changed, "opacity"))
+        toolbar.filled_changed.connect(partial(self._on_tool_state_changed, "filled"))
+        toolbar.color_modifier_changed.connect(partial(self._on_tool_state_changed, "color_modifier"))
+        toolbar.font_family_changed.connect(partial(self._on_font_setting_changed, "font_family"))
+        toolbar.font_size_changed.connect(partial(self._on_font_setting_changed, "font_size"))
+        toolbar.font_bold_changed.connect(partial(self._on_font_setting_changed, "font_bold"))
+        toolbar.font_italic_changed.connect(partial(self._on_font_setting_changed, "font_italic"))
+        toolbar.font_underline_changed.connect(partial(self._on_font_setting_changed, "font_underline"))
+        toolbar.undo_requested.connect(self._engine.undo)
+        toolbar.redo_requested.connect(self._engine.redo)
+        toolbar.clear_requested.connect(self._engine.clear_frame)
+        toolbar.clear_all_requested.connect(self._engine.clear_all_frames)
+        toolbar.eraser_brush_changed.connect(self._on_eraser_brush_changed)
+        toolbar.brush_changed.connect(self._on_brush_changed)
 
-        # Load persisted settings after all signals are wired so the widget
-        # updates (set_colour/set_size/set_opacity) don't emit change signals
-        # back into the mode before it's fully ready.
         self._load_settings()
 
     # ------------------------------------------------------------------
@@ -293,184 +313,85 @@ class AnnotateBetaMode(rvtypes.MinorMode):
 
     def _on_tool_changed(self, tool):
         # Always commit text when leaving the text tool, regardless of where we go.
-        if self._tool == TOOL_TEXT:
+        if self._settings.tool == constants.Tool.TEXT:
             self._engine.commit_text_if_active()
 
-        # Save current state for the outgoing tool.
-        self._tool_colours[self._tool] = QtGui.QColor(self._colour)
-        self._tool_sizes[self._tool] = self._size
-        self._tool_opacities[self._tool] = self._opacity
-        self._tool_color_modifiers[self._tool] = self._color_modifier
-        self._save_tool_state(self._tool)
+        outgoing_tool = self._settings.tool
+        self._settings.tool = tool
+        commands.writeSettings(constants.SETTINGS_GROUP, "active_tool", tool)
 
-        outgoing_tool = self._tool
-        self._tool = tool
-        commands.writeSettings(_SETTINGS_GROUP, "active_tool", tool)
-
-        # If we just came from the eyedropper, propagate the sampled colour to
-        # the incoming tool instead of restoring its previous colour.
-        if outgoing_tool == TOOL_EYEDROPPER:
-            self._tool_colours[tool] = QtGui.QColor(self._colour)
+        # Coming from the eyedropper, the incoming tool takes the sampled color.
+        if outgoing_tool == constants.Tool.EYEDROPPER:
+            self._settings.tool_state.color = QtGui.QColor(self._settings.tool_states[outgoing_tool].color)
             self._save_tool_state(tool)
-        else:
-            # Restore colour for the incoming tool.
-            restored_colour = self._tool_colours.get(tool, QtGui.QColor(self._colour))
-            if restored_colour != self._colour:
-                self._colour = QtGui.QColor(restored_colour)
-                self._dock.toolbar_widget.set_colour(restored_colour)
 
-        # Restore size/opacity for the incoming tool.
-        restored_size = self._tool_sizes.get(tool, self._size)
-        restored_opacity = self._tool_opacities.get(tool, self._opacity)
-        if restored_size != self._size or restored_opacity != self._opacity:
-            self._size = restored_size
-            self._opacity = restored_opacity
-            self._dock.toolbar_widget.set_size(restored_size)
-            self._dock.toolbar_widget.set_opacity(restored_opacity)
+        self._show_tool_state()
 
-        restored_blend = self._tool_color_modifiers.get(tool, "normal")
-        if restored_blend != self._color_modifier:
-            self._color_modifier = restored_blend
-            self._dock.toolbar_widget.panel.set_color_modifier(restored_blend)
-
-        if tool in _DRAWING_TOOLS:
+        if tool in constants.DRAWING_TOOLS:
             self._push_shape_table()
         else:
             self._pop_shape_table()
 
-        # Eyedropper: crosshair cursor over the viewport while active.
-        sw = qtutils.sessionWindow()
-        if tool == TOOL_EYEDROPPER:
-            sw.setCursor(QtCore.Qt.CrossCursor)
-        else:
-            sw.unsetCursor()
+        _set_tool_cursor(tool)
+        if outgoing_tool in constants.BRUSH_TOOLS or tool in constants.BRUSH_TOOLS:
+            commands.redraw()  # show, resize or clear the brush size ring
 
-    def _on_colour_changed(self, colour):
-        self._colour = colour
-        if self._link_tool_colors:
-            for tool in _ALL_TOOLS:
-                self._tool_colours[tool] = QtGui.QColor(colour)
-                self._save_tool_state(tool)
-        else:
-            self._tool_colours[self._tool] = QtGui.QColor(colour)
-            self._save_tool_state(self._tool)
+    def _on_color_changed(self, color):
+        tools = constants.Tool if self._link_tool_colors else [self._settings.tool]
+        for tool in tools:
+            self._settings.tool_states[tool].color = QtGui.QColor(color)
+            self._save_tool_state(tool)
 
-    def _on_size_changed(self, v):
-        self._size = v
-        self._tool_sizes[self._tool] = v
-        self._save_tool_state(self._tool)
-
-    def _on_opacity_changed(self, v):
-        self._opacity = v
-        self._tool_opacities[self._tool] = v
-        self._save_tool_state(self._tool)
+    def _on_tool_state_changed(self, attribute, value):
+        self._engine.commit_text_if_active()
+        setattr(self._settings.tool_state, attribute, value)
+        self._save_tool_state(self._settings.tool)
 
     def _on_eraser_brush_changed(self, brush):
-        self._eraser_brush = brush
-        try:
-            commands.writeSettings(_SETTINGS_GROUP, "eraser_brush", brush)
-        except Exception as e:
-            print(f"[annotate_beta] settings write error: {e}")
+        self._settings.eraser_brush = brush
+        commands.writeSettings(constants.SETTINGS_GROUP, "eraser_brush", brush)
 
-    def _on_filled_changed(self, v):
-        self._filled = v
+    def _on_brush_changed(self, name, values):
+        self._settings.brush_name = name
+        self._settings.brush_values = values
 
-    def _on_font_family_changed(self, v):
+    def _on_font_setting_changed(self, attribute, value):
         self._engine.commit_text_if_active()
-        self._font_family = v
-        commands.writeSettings(_SETTINGS_GROUP, "font_family", v)
-
-    def _on_font_size_changed(self, v):
-        self._engine.commit_text_if_active()
-        self._font_size = v
-        commands.writeSettings(_SETTINGS_GROUP, "font_size", v)
-
-    def _on_font_bold_changed(self, v):
-        self._engine.commit_text_if_active()
-        self._font_bold = v
-        commands.writeSettings(_SETTINGS_GROUP, "font_bold", v)
-
-    def _on_font_italic_changed(self, v):
-        self._engine.commit_text_if_active()
-        self._font_italic = v
-        commands.writeSettings(_SETTINGS_GROUP, "font_italic", v)
-
-    def _on_font_underline_changed(self, v):
-        self._engine.commit_text_if_active()
-        self._font_underline = v
-        commands.writeSettings(_SETTINGS_GROUP, "font_underline", v)
-
-    def _on_color_modifier_changed(self, mode):
-        self._color_modifier = mode
-        self._tool_color_modifiers[self._tool] = mode
-        self._save_tool_state(self._tool)
-
-    def _on_undo(self):
-        self._engine.undo()
-        self._update_undo_redo_buttons()
-
-    def _on_redo(self):
-        self._engine.redo()
-        self._update_undo_redo_buttons()
-
-    def _on_undo_event(self, event):
-        if not self._dock or not self._dock.isVisible():
-            event.reject()
-            return
-        self._engine.undo()
-        self._update_undo_redo_buttons()
-
-    def _on_redo_event(self, event):
-        if not self._dock or not self._dock.isVisible():
-            event.reject()
-            return
-        self._engine.redo()
-        self._update_undo_redo_buttons()
-
-    def _on_clear(self):
-        self._engine.clear_frame()
-        self._update_undo_redo_buttons()
-
-    def _on_clear_all(self):
-        self._engine.clear_all_frames()
-        self._update_undo_redo_buttons()
-
-    def _on_dock_top_level_changed(self, floating):
-        """Restore the native title bar when floating (enables dragging); hide it when docked."""
-        if floating:
-            self._dock.setTitleBarWidget(None)
-        else:
-            self._dock.setTitleBarWidget(QtWidgets.QWidget())
+        setattr(self._settings, attribute, value)
+        commands.writeSettings(constants.SETTINGS_GROUP, attribute, value)
 
     def _show_toolbar(self):
         self._dock.show()
+        if self._top_level and not self._dock.isFloating():
+            self._dock.setFloating(True)
         self._dock.raise_()
 
     def _on_close_requested(self):
-        """Closing the panel."""
         if self.isActive():
             self.toggle()
         else:
             self._dock.hide()
 
-    def _on_dock_requested(self):
-        self._dock.setFloating(not self._dock.isFloating())
+    def _on_dock_location_changed(self, area: QtCore.Qt.DockWidgetArea):
+        if area is not QtCore.Qt.NoDockWidgetArea:
+            self._dock_area = area
 
-    def _hide_colour_picker(self):
-        if self._dock:
-            self._dock.toolbar_widget.hide_popups()
+    def _on_top_level_changed(self, top_level: bool):
+        self._top_level = top_level
 
-    def _update_undo_redo_buttons(self):
-        if self._dock:
-            w = self._dock.toolbar_widget
-            w.set_undo_enabled(self._engine.has_undo())
-            w.set_redo_enabled(self._engine.has_redo())
+    def _hide_color_picker(self):
+        self._dock.toolbar_widget.hide_popups()
+
+    def _update_history_buttons(self):
+        actions = self._engine.available_actions()
+        toolbar = self._dock.toolbar_widget
+        toolbar.set_undo_enabled(actions.can_undo)
+        toolbar.set_redo_enabled(actions.can_redo)
+        toolbar.set_clear_enabled(actions.can_clear_frame, actions.can_clear_all_frames)
 
     def _update_tool_availability(self):
         """Enable/disable tools whose RV event categories are currently disabled."""
-        if not self._dock:
-            return
-        w = self._dock.toolbar_widget
+        toolbar = self._dock.toolbar_widget
 
         # Hide/show the toolbar depending on if the annotate category is enabled or not.
         # isActive() is the authority on whether the user wants the toolbar open, so unrelated
@@ -482,7 +403,6 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         else:
             self._dock.hide()
 
-        airbrush_on = commands.isEventCategoryEnabled("annotate_airbrush_category")
         burn_on = commands.isEventCategoryEnabled("annotate_burn_category")
         dodge_on = commands.isEventCategoryEnabled("annotate_dodge_category")
         soft_erase_on = commands.isEventCategoryEnabled("annotate_softerase_category")
@@ -490,14 +410,33 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         text_on = commands.isEventCategoryEnabled("annotate_text_category")
         sample_on = commands.isEventCategoryEnabled("annotate_sample_category")
 
-        w.set_tool_enabled(TOOL_AIRBRUSH, airbrush_on)
-        w.set_blend_mode_enabled(COLOR_MOD_DARKEN, burn_on)
-        w.set_blend_mode_enabled(COLOR_MOD_ADDITIVE, dodge_on)
-        w.set_soft_erase_enabled(soft_erase_on)
+        toolbar.set_blend_mode_enabled(constants.ColorModifier.DARKEN, burn_on)
+        toolbar.set_blend_mode_enabled(constants.ColorModifier.ADDITIVE, dodge_on)
+        toolbar.set_soft_erase_enabled(soft_erase_on)
         # Disable the eraser tool entirely only when both erase modes are unavailable.
-        w.set_tool_enabled(TOOL_ERASER, hard_erase_on or soft_erase_on)
-        w.set_tool_enabled(TOOL_TEXT, text_on)
-        w.set_tool_enabled(TOOL_EYEDROPPER, sample_on)
+        toolbar.set_tool_enabled(constants.Tool.ERASER, hard_erase_on or soft_erase_on)
+        toolbar.set_tool_enabled(constants.Tool.TEXT, text_on)
+        toolbar.set_tool_enabled(constants.Tool.EYEDROPPER, sample_on)
+
+    def _on_node_inputs_changed(self, event):
+        node = event.contents()
+        view_node = commands.viewNode()
+
+        if view_node and node == view_node:
+            paint.remove_tags()
+            paint.set_tags()
+            self._update_history_buttons()
+
+        event.reject()
+
+    def _on_before_graph_view_change(self, event):
+        paint.remove_tags()
+        event.reject()
+
+    def _on_after_graph_view_change(self, event):
+        paint.set_tags()
+        self._update_history_buttons()
+        event.reject()
 
     def _on_category_state_changed(self, event):
         self._update_tool_availability()
@@ -509,7 +448,21 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         A remote client's undo/redo/clear changes the annotation state on the current
         frame, so our undo/redo button enabled state may be stale.
         """
-        self._update_undo_redo_buttons()
+        self._update_history_buttons()
+        event.reject()
+
+    def _on_frame_dependent_state_changed(self, event):
+        self._update_history_buttons()
+        event.reject()
+
+    def _on_graph_state_change(self, event):
+        if self._engine.update_visible_frame(event.contents()):
+            self._update_history_buttons()
+        event.reject()
+
+    def _on_paint_nodes_changed(self, event):
+        self._engine.sync_paint_nodes()
+        self._update_history_buttons()
         event.reject()
 
     def _on_set_current_annotate_node(self, event):
@@ -523,65 +476,63 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         clear the override rather than storing a name that may never resolve.
         """
         node_name = event.contents() or ""
-        self._preferred_paint_node = ""
+        self._engine.preferred_paint_node = ""
         if node_name:
             try:
                 infos = commands.metaEvaluate(commands.frame(), commands.viewNode())
-                if any(i.get("nodeType") == "RVPaint" and i.get("node") == node_name for i in infos):
-                    self._preferred_paint_node = node_name
-            except Exception:
-                pass
+            except Exception:  # raised when the view node name is invalid
+                infos = []
+            if any(info.get("nodeType") == "RVPaint" and info.get("node") == node_name for info in infos):
+                self._engine.preferred_paint_node = node_name
+        self._update_history_buttons()
+        event.reject()
+
+    def _on_session_clear(self, event):
+        self._engine.sync_paint_nodes()
+        self._engine.clear_annotate_history()
+        event.reject()
+
+    def _on_remote_clear_frame(self, event):
+        self._engine.discard_cleared_frame_history(event.contents())
+        event.reject()
+
+    def _on_remote_clear_all_frames(self, event):
+        self._engine.discard_cleared_all_frames_history()
         event.reject()
 
     # ------------------------------------------------------------------
     # Configure menu handlers
     # ------------------------------------------------------------------
 
-    def _cfg_toggle_store_on_src(self, e):
-        self._store_on_src = not self._store_on_src
+    @staticmethod
+    def _toggle_item(label, target, attribute, on_toggled=None):
+        """Menu entry that flips the boolean `attribute` on `target`."""
 
-    def _cfg_state_store_on_src(self):
-        return commands.CheckedMenuState if self._store_on_src else commands.NeutralMenuState
+        def toggle(event):
+            setattr(target, attribute, not getattr(target, attribute))
+            if on_toggled:
+                on_toggled()
 
-    def _cfg_toggle_auto_mark(self, e):
-        self._auto_mark = not self._auto_mark
+        return (label, toggle, None, lambda: _menu_state(getattr(target, attribute)))
 
-    def _cfg_state_auto_mark(self):
-        return commands.CheckedMenuState if self._auto_mark else commands.NeutralMenuState
-
-    def _cfg_toggle_link_colors(self, e):
-        self._link_tool_colors = not self._link_tool_colors
+    def _on_link_colors_toggled(self):
         if self._link_tool_colors:
-            for tool in _ALL_TOOLS:
-                self._tool_colours[tool] = QtGui.QColor(self._colour)
-                self._save_tool_state(tool)
+            self._on_color_changed(self._settings.tool_state.color)
 
-    def _cfg_state_link_colors(self):
-        return commands.CheckedMenuState if self._link_tool_colors else commands.NeutralMenuState
+    def _toggle_live_drawing(self, event):
+        self._settings.sync_whole_strokes = not self._settings.sync_whole_strokes
 
-    def _cfg_toggle_live_drawing(self, e):
-        self._sync_whole_strokes = not self._sync_whole_strokes
+    def _toggle_sync_auto_start(self, event):
+        """Add or remove this mode from the Sync extraModes list."""
+        modes = commands.readSettings("Sync", "extraModes", [])
+        if constants.MODE_NAME in modes:
+            modes.remove(constants.MODE_NAME)
+        else:
+            modes.append(constants.MODE_NAME)
+        commands.writeSettings("Sync", "extraModes", modes)
 
-    def _cfg_state_live_drawing(self):
-        return commands.CheckedMenuState if not self._sync_whole_strokes else commands.NeutralMenuState
-
-    def _cfg_toggle_sync_auto_start(self, e):
-        self._toggle_sync_auto_start()
-
-    def _cfg_state_sync_auto_start(self):
-        return commands.CheckedMenuState if self._sync_auto_start else commands.NeutralMenuState
-
-    def _cfg_toggle_scale_brush(self, e):
-        self._scale_brush = not self._scale_brush
-
-    def _cfg_state_scale_brush(self):
-        return commands.CheckedMenuState if self._scale_brush else commands.NeutralMenuState
-
-    def _cfg_toggle_auto_save(self, e):
-        self._auto_save_settings = not self._auto_save_settings
-
-    def _cfg_state_auto_save(self):
-        return commands.CheckedMenuState if self._auto_save_settings else commands.NeutralMenuState
+    def _sync_auto_start_state(self):
+        return _menu_state(constants.MODE_NAME in commands.readSettings("Sync", "extraModes", []))
 
     # ------------------------------------------------------------------
     # Bindings and menu
@@ -590,12 +541,15 @@ class AnnotateBetaMode(rvtypes.MinorMode):
     @property
     def global_bindings(self):
         return [
-            ("pointer-1--push", self._on_eyedropper_click, "Eyedropper sample"),
-            ("stylus-pen--push", self._on_eyedropper_click, "Eyedropper sample (stylus)"),
-            ("key-down--control--z", self._on_undo_event, "Undo"),
-            ("key-down--control--y", self._on_redo_event, "Redo"),
-            ("key-down--meta--z", self._on_undo_event, "Undo (mac)"),
-            ("key-down--meta--shift--z", self._on_redo_event, "Redo (mac)"),
+            ("graph-node-inputs-changed", self._on_node_inputs_changed, "Update UI"),
+            ("before-graph-view-change", self._on_before_graph_view_change, "Update UI"),
+            ("after-graph-view-change", self._on_after_graph_view_change, "Update UI"),
+            ("frame-changed", self._on_frame_dependent_state_changed, "Update UI"),
+            ("play-stop", self._on_frame_dependent_state_changed, "Update UI"),
+            ("play-start", self._on_frame_dependent_state_changed, "Update UI"),
+            ("graph-state-change", self._on_graph_state_change, "Update UI"),
+            ("after-session-read", self._on_paint_nodes_changed, "Update UI"),
+            ("after-node-delete", self._on_paint_nodes_changed, "Update UI"),
             ("event-category-state-changed", self._on_category_state_changed, "Update tool availability"),
             ("set-current-annotate-mode-node", self._on_set_current_annotate_node, "Set preferred paint node"),
             (
@@ -607,79 +561,65 @@ class AnnotateBetaMode(rvtypes.MinorMode):
             # (RV joins simultaneous modifiers with a single dash, e.g. "alt-shift", and
             # brackets the modifier block with double dashes -- see QTTranslator::modifierString.)
             ("key-down--alt-shift--right", self._next_annotated_frame, "Next Annotated Frame"),
-            ("key-down--alt-shift--left", self._prev_annotated_frame, "Previous Annotated Frame"),
+            ("key-down--alt-shift--left", self._previous_annotated_frame, "Previous Annotated Frame"),
         ]
 
-    def _on_eyedropper_click(self, event):
-        if self._tool != TOOL_EYEDROPPER:
-            event.reject()
-            return
-        try:
-            raw = event.pointer()
-            dpr = commands.devicePixelRatio()
-            x = raw[0] * dpr
-            y = raw[1] * dpr
-            colour = commands.framebufferPixelValue(x, y)
-            if colour and len(colour) >= 3:
-                qcol = QtGui.QColor.fromRgbF(
-                    min(1.0, max(0.0, colour[0])),
-                    min(1.0, max(0.0, colour[1])),
-                    min(1.0, max(0.0, colour[2])),
-                )
-                self._colour = qcol
-                self._tool_colours[self._tool] = QtGui.QColor(qcol)
-                self._dock.toolbar_widget.set_colour(qcol)
-                self._save_tool_state(self._tool)
-        except Exception as e:
-            print(f"[annotate_beta] eyedropper error: {e}")
+    def _sample_eyedropper(self, event):
+        pointer = event.pointer()
+        device_pixel_ratio = commands.devicePixelRatio()
+        x = pointer[0] * device_pixel_ratio
+        y = pointer[1] * device_pixel_ratio
+        pixel = commands.framebufferPixelValue(x, y)
+        if pixel and len(pixel) >= 3:
+            color = QtGui.QColor.fromRgbF(
+                min(1.0, max(0.0, pixel[0])),
+                min(1.0, max(0.0, pixel[1])),
+                min(1.0, max(0.0, pixel[2])),
+            )
+            self._settings.tool_state.color = color
+            self._dock.toolbar_widget.set_color(color)
+            self._save_tool_state(self._settings.tool)
 
     # ------------------------------------------------------------------
     # Next/Previous Annotated Frame navigation
     # ------------------------------------------------------------------
-    # Ported from the legacy annotate_mode.mu nextAnnotatedFrame/prevAnnotatedFrame:
-    # findAnnotatedFrames() returns an unsorted, possibly-duplicated frame list, so
-    # scan the whole array for the closest next/previous frame rather than sorting.
+    # Ported from the legacy annotate_mode.mu nextAnnotatedFrame/prevAnnotatedFrame.
+    # findAnnotatedFrames() returns an unsorted, possibly-duplicated list; when there
+    # is no frame in the requested direction, Mu falls back to the list's last entry
+    # (next) or first entry (previous).
 
-    def _next_annotated_frame(self, event=None):
+    def _next_annotated_frame(self, event):
         frames = extra_commands.findAnnotatedFrames()
-        if not frames:
-            return
-        current = commands.frame()
-        new_frame = frames[0]
-        for f in frames:
-            if new_frame <= current or (f > current and f < new_frame):
-                new_frame = f
-        commands.setFrame(new_frame)
+        if frames:
+            current = commands.frame()
+            commands.setFrame(min((frame for frame in frames if frame > current), default=frames[-1]))
 
-    def _prev_annotated_frame(self, event=None):
+    def _previous_annotated_frame(self, event):
         frames = extra_commands.findAnnotatedFrames()
-        if not frames:
-            return
-        current = commands.frame()
-        new_frame = frames[0]
-        for f in frames:
-            if f < current and (new_frame >= current or f > new_frame):
-                new_frame = f
-        commands.setFrame(new_frame)
+        if frames:
+            current = commands.frame()
+            commands.setFrame(max((frame for frame in frames if frame < current), default=frames[0]))
 
-    def _next_prev_state(self):
+    def _annotated_frame_navigation_state(self):
         return commands.DisabledMenuState if extra_commands.isSessionEmpty() else commands.UncheckedMenuState
 
     @property
     def menu(self):
         configure_items = [
-            ("Draw On Source When Possible", self._cfg_toggle_store_on_src, None, self._cfg_state_store_on_src),
-            ("Automatically Mark Annotated Frames", self._cfg_toggle_auto_mark, None, self._cfg_state_auto_mark),
-            ("Link Tool Colors", self._cfg_toggle_link_colors, None, self._cfg_state_link_colors),
-            ("Live Drawing in Sync", self._cfg_toggle_live_drawing, None, self._cfg_state_live_drawing),
-            (
-                "Start Automatically During Sync",
-                self._cfg_toggle_sync_auto_start,
-                None,
-                self._cfg_state_sync_auto_start,
+            self._toggle_item(
+                "Draw On Source When Possible", self._settings, "store_on_source", self._update_history_buttons
             ),
-            ("Brush Size Relative to View", self._cfg_toggle_scale_brush, None, self._cfg_state_scale_brush),
-            ("Always Save Settings as Defaults On Exit", self._cfg_toggle_auto_save, None, self._cfg_state_auto_save),
+            self._toggle_item("Automatically Mark Annotated Frames", self._settings, "auto_mark"),
+            self._toggle_item("Link Tool Colors", self, "_link_tool_colors", self._on_link_colors_toggled),
+            (
+                "Live Drawing in Sync",
+                self._toggle_live_drawing,
+                None,
+                lambda: _menu_state(not self._settings.sync_whole_strokes),
+            ),
+            ("Start Automatically During Sync", self._toggle_sync_auto_start, None, self._sync_auto_start_state),
+            self._toggle_item("Brush Size Relative to View", self._settings, "scale_brush"),
+            self._toggle_item("Always Save Settings as Defaults On Exit", self, "_auto_save_settings"),
         ]
 
         return [
@@ -690,13 +630,13 @@ class AnnotateBetaMode(rvtypes.MinorMode):
                         "Next Annotated Frame",
                         self._next_annotated_frame,
                         "alt shift rightArrow",
-                        self._next_prev_state,
+                        self._annotated_frame_navigation_state,
                     ),
                     (
                         "Previous Annotated Frame",
-                        self._prev_annotated_frame,
+                        self._previous_annotated_frame,
                         "alt shift leftArrow",
-                        self._next_prev_state,
+                        self._annotated_frame_navigation_state,
                     ),
                     ("Configure", configure_items),
                 ],
