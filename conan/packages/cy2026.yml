@@ -1,0 +1,36 @@
+# OpenRV Conan dependencies specific to VFX Reference Platform CY2026
+# (CY2026.cmake). Published under @openrv/vfx2026. Field reference and
+# year-independent deps: common.yml.
+
+deps:
+  - name: boost
+    version: "1.88.0"
+    cci_folder: all
+    cci_ref: "ff1a11b73aa715f4dae09d6bf87be39f8f8b635f"
+    options:
+      "boost/*:shared": "True"
+      "boost/*:extra_b2_flags": "-d+0 -s NO_LZMA=1"
+
+  - name: imath
+    version: "3.2.2"
+    cci_folder: all
+    cci_ref: "fa2dd5187dda9c99b6aaf4ebfe87ce75993a2960"
+    options:
+      "imath/*:shared": "True"
+
+  - name: openexr
+    version: "3.4.3"
+    cci_folder: "3.x"
+    cci_ref: "e2cd7dc5a131ea332ab8410c4c0ee74a0430672b"
+    options:
+      "openexr/*:shared": "True"
+
+  - name: openssl
+    # Used to override the openssl version pulled in transitively by ffmpeg.
+    # Not used directly by OpenRV at runtime.
+    version: "3.5.10"
+    cci_folder: "3.x.x"
+    cci_ref: "69e8d7b059d54fa4a31edfaac2de5daf8410d676"
+    options:
+      "openssl/*:shared": "True"
+      "openssl/*:no_zlib": "True"

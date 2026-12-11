@@ -1,4 +1,4 @@
-include(common)
+include(common_cy2026)
 
 [settings]
 arch=x86_64
@@ -13,7 +13,7 @@ os=Windows
 # Pre-append Python location to MSYS2's PATH environment variable.
 # Using Python from MSYS2 could lead to unnecessary builds of Python packages and the needs of more
 # MSYS2 packages.
-PATH=+(path){{ os.getenv("WIN_PYTHON_DIR", "/c/Python311") }}
+PATH=+(path){{ os.getenv("WIN_PYTHON_DIR", "/c/Python313") }}
 # Set ACLOCAL_PATH using the msys2 from Conan (MSYS_ROOT is set by msys2 tool_requires)
 # Using $$ to escape so variable is expanded at runtime, not generation time
 ACLOCAL_PATH=$$MSYS_ROOT/usr/share/aclocal

@@ -1,0 +1,133 @@
+# OpenRV Conan dependencies that do not change with the VFX Reference
+# Platform year (CYCOMMON.cmake). Published under @openrv/common.
+#
+# The year-specific deps live next to this file in cyYYYY.yml, one file per
+# supported VFX year, published under @openrv/vfxYYYY. A build for a year
+# uses this file plus that year's file. The channel comes from the file, so
+# entries have no channel field.
+#
+# Consumed by:
+#   - .github/workflows/conan-upload-deps.yml  (CI upload)
+#   - openrvcore-conanfile.py requirements()   (reads versions + options at runtime)
+#   - conan/scripts/gen_profile_common.py      (generates profiles/common_cyYYYY)
+#
+# Fields (same in every file):
+#   name         - Conan package name (matches CCI recipe folder). A name may
+#                  appear in this file or in the year files, not both.
+#   version      - Pinned version.
+#   cci_folder   - Subfolder under recipes/<name>/ in conan-center-index.
+#                  Most are "all"; a few like openssl use "3.x.x".
+#   options      - Map of Conan option -> value. Passed as -o flags on
+#                  conan install. Pattern strings like "foo/*:shared" match
+#                  the install --requires ref.
+#   windows_only - Optional. If true, the dep is skipped at build time on
+#                  non-Windows platforms (openrvcore-conanfile.py and
+#                  conan_install_target.py). Recipes are still exported on
+#                  all platforms so that replace_requires can always resolve.
+#   cci_ref      - Full CCI commit SHA to export the recipe from. Required,
+#                  so CCI dropping or changing a version on master never
+#                  changes what gets built. Bump it together with version:
+#                  conan/scripts/find_cci_ref.py <name> <version> prints the
+#                  newest CCI commit whose recipe lists that version.
+#                  validate_packages_yml.py --check-cci (run in CI) checks
+#                  every pin.
+#   source_url,
+#   source_sha256 - Optional pair. Adds a sources entry to conandata.yml
+#                  when the recipe does not list the version.
+
+deps:
+  - name: zlib
+    version: "1.3.1"
+    cci_folder: all
+    cci_ref: "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+    options:
+      "zlib/*:shared": "True"
+
+  - name: minizip
+    # zlib's contrib/minizip, same version as zlib above. Static, without bzip2, like the minizip OpenRV builds from zlib sources.
+    version: "1.3.1"
+    cci_folder: all
+    cci_ref: "4f657076b19d4169f19b0aea37326a72e077b62f"
+    options:
+      "minizip/*:shared": "False"
+      "minizip/*:bzip2": "False"
+
+  - name: libatomic_ops
+    version: "7.10.0"
+    cci_folder: all
+    cci_ref: "e02c3afa01526f030cf8369b268991b2af09b5da"
+    options:
+      "libatomic_ops/*:shared": "False"
+
+  - name: libwebp
+    version: "1.6.0"
+    cci_folder: all
+    cci_ref: "a6bb00486f2ce1813b96324fa8088afc7e653f4c"
+    options:
+      "libwebp/*:shared": "False"
+
+  - name: dav1d
+    version: "1.5.3"
+    cci_folder: all
+    cci_ref: "f91404d24a35201d581e2e99db593fd27b7fc56b"
+    options:
+      "dav1d/*:shared": "True"
+
+  - name: libjpeg-turbo
+    # Also replaces libjpeg, and libraw's libjpeg-turbo 3.x requirement.
+    version: "2.1.4"
+    cci_folder: all
+    cci_ref: "a7f650061e3416f0a8e38ba0c94affa00b276e94"
+    options:
+      "libjpeg-turbo/*:shared": "True"
+
+  - name: libdeflate
+    version: "1.25"
+    cci_folder: all
+    cci_ref: "44172b21aba4c06acc798e7462556603b3d7abd8"
+    options:
+      "libdeflate/*:shared": "True"
+
+  - name: libpng
+    version: "1.6.55"
+    cci_folder: all
+    cci_ref: "dcdc65d02458ddbd2964b5ab9a051f787d66575b"
+    options:
+      "libpng/*:shared": "True"
+
+  - name: openjpeg
+    version: "2.5.4"
+    cci_folder: all
+    cci_ref: "542159a425538681b51828d488aaa34615b0d99b"
+    options:
+      "openjpeg/*:shared": "True"
+
+  - name: libraw
+    version: "0.22.0"
+    cci_folder: all
+    cci_ref: "b272243b0b9f6b4a0fad12d33c8cd293dab36446"
+    options:
+      "libraw/*:shared": "True"
+      "libraw/*:with_jpeg": "libjpeg-turbo"
+      "libraw/*:with_jasper": "False"
+
+  - name: openjph
+    version: "0.33.0"
+    cci_folder: all
+    cci_ref: "cfc0931f8b743ebb75213c34edb54d5e00a6981e"
+    options:
+      "openjph/*:shared": "True"
+      "openjph/*:with_tiff": "False"
+
+  - name: pcre2
+    version: "10.47"
+    cci_folder: all
+    cci_ref: "c176134a6e15bc28ff1c2b9b49f63499e0b1276e"
+    windows_only: true
+    options:
+      "pcre2/*:shared": "True"
+      "pcre2/*:with_zlib": "False"
+      "pcre2/*:with_bzip2": "False"
+      "pcre2/*:support_jit": "False"
+      "pcre2/*:build_pcre2_16": "False"
+      "pcre2/*:build_pcre2_32": "False"
