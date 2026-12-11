@@ -511,6 +511,8 @@ namespace IPCore
             float devicePixelRatio{1.0f};
         };
 
+        // Add all annotations on screen if present
+        // Updates cache for annotations after rendering
         void renderPaintCommands(PaintContext&);
 
     } // namespace Paint
