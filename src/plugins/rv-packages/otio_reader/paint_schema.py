@@ -18,8 +18,11 @@ is ready to be used.
 ```python
 Example:
 myObject = otio.schemadef.Paint.Paint(
-    name, id, points, rgba, type, brush, layer_range, visible
+    name, id, points, rgba, type, brush, blend_mode, brush_source,
+    spacing_bias, spacing_jitter, opacity_jitter, radius_jitter,
+    rotation_jitter, hardness, layer_range, visible
 )
+```
 """
 
 import opentimelineio as otio
@@ -40,6 +43,14 @@ class Paint(otio.core.SerializableObject):
         rgba: list = [],
         type: str = "",
         brush: str = "",
+        blend_mode: str = "normal",
+        brush_source: str = "procedural",
+        spacing_bias: float | None = None,
+        spacing_jitter: float | None = None,
+        opacity_jitter: float | None = None,
+        radius_jitter: float | None = None,
+        rotation_jitter: float | None = None,
+        hardness: float | None = None,
         layer_range: otio.opentime.TimeRange | None = None,
         visible: bool = True,
     ) -> None:
@@ -50,6 +61,22 @@ class Paint(otio.core.SerializableObject):
         self.rgba = rgba
         self.type = type
         self.brush = brush
+        self.blend_mode = blend_mode
+        self.brush_source = brush_source
+
+        if spacing_bias is not None:
+            self.spacing_bias = spacing_bias
+        if spacing_jitter is not None:
+            self.spacing_jitter = spacing_jitter
+        if opacity_jitter is not None:
+            self.opacity_jitter = opacity_jitter
+        if radius_jitter is not None:
+            self.radius_jitter = radius_jitter
+        if rotation_jitter is not None:
+            self.rotation_jitter = rotation_jitter
+        if hardness is not None:
+            self.hardness = hardness
+
         self.layer_range = layer_range
         self.visible = visible
 
@@ -82,6 +109,34 @@ class Paint(otio.core.SerializableObject):
     type = otio.core.serializable_field("type", required_type=str, doc=("type: expects a string"))
 
     brush = otio.core.serializable_field("brush", required_type=str, doc=("brush: expects a string"))
+
+    blend_mode = otio.core.serializable_field("blend_mode", required_type=str, doc=("blend_mode: expects a string"))
+
+    brush_source = otio.core.serializable_field(
+        "brush_source", required_type=str, doc=("brush_source: expects a string")
+    )
+
+    spacing_bias = otio.core.serializable_field(
+        "spacing_bias", required_type=float, doc=("spacing_bias: expects a float")
+    )
+
+    spacing_jitter = otio.core.serializable_field(
+        "spacing_jitter", required_type=float, doc=("spacing_jitter: expects a float")
+    )
+
+    opacity_jitter = otio.core.serializable_field(
+        "opacity_jitter", required_type=float, doc=("opacity_jitter: expects a float")
+    )
+
+    radius_jitter = otio.core.serializable_field(
+        "radius_jitter", required_type=float, doc=("radius_jitter: expects a float")
+    )
+
+    rotation_jitter = otio.core.serializable_field(
+        "rotation_jitter", required_type=float, doc=("rotation_jitter: expects a float")
+    )
+
+    hardness = otio.core.serializable_field("hardness", required_type=float, doc=("hardness: expects a float"))
 
     _layer_range = otio.core.serializable_field(
         "layer_range",
