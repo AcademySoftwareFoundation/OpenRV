@@ -25,6 +25,7 @@
 #endif
 
 #include "ntv2devicefeatures.h"
+#include "ntv2enums.h"
 #include "ntv2formatdescriptor.h"
 #include "ntv2vpid.h"
 #include <stl_ext/replace_alloc.h>
@@ -1021,16 +1022,25 @@ namespace AJADevices
                 cout << "INFO: KONA data format (" << (int)d.value << ") = " << d.desc << endl;
 
             //
+            //  A 12G data format with an HD video format (720p, 1080, 2K DCI)
+            //  falls back to the matching 1.5G/3G data format, mirrored on
+            //  SDI Out 3, so a monitor on the 12G port does not have to be
+            //  re-cabled to SDI Out 1 for HD.
+            //
+            const bool is12GDataFormat = (d.flags & TwelveG) != 0;
+            m_hdOn12GPort = is12GDataFormat && NTV2_IS_HD_VIDEO_FORMAT(f.value);
+
+            //
             //  Reject video formats that a 12G single-link output cannot carry:
             //
             //  - The 12G output combines four 1080-line quadrants into one
-            //    2160-line raster, so HD (and 8K) formats would silently come
-            //    out as UHD/4K DCI. HD fits in 3G SDI, so point to the 3G formats.
+            //    2160-line raster, so SD and 8K formats would silently come
+            //    out as UHD/4K DCI.
             //
             //  - RGB 4:4:4 at 4K high frame rates needs more bandwidth than a
             //    single 12G SDI link can carry.
             //
-            if ((d.flags & TwelveG) != 0)
+            if (is12GDataFormat && !m_hdOn12GPort)
             {
                 const bool isUnsupportedRaster = !NTV2_IS_QUAD_FRAME_FORMAT(f.value);
                 const bool isUnsupportedRGBRate = rgb && NTV2_IS_4K_HFR_VIDEO_FORMAT(f.value);
@@ -1043,9 +1053,8 @@ namespace AJADevices
 
                     if (isUnsupportedRaster)
                     {
-                        TWK_THROW_EXC_STREAM("AJA: " << d.desc << " requires a UHD or 4K DCI video format (selected: " << f.desc
-                                                     << "), for HD video formats use a non-12G data format such as "
-                                                        "10 Bit YCrCb 4:2:2 or 12 Bit 3G RGB");
+                        TWK_THROW_EXC_STREAM("AJA: " << d.desc << " requires an HD, UHD or 4K DCI video format (selected: " << f.desc
+                                                     << ")");
                     }
 
                     TWK_THROW_EXC_STREAM("AJA: " << d.desc << " does not support high frame rate 4K video formats (selected: " << f.desc
@@ -1082,12 +1091,27 @@ namespace AJADevices
                     cout << "INFO: skipping Kona AcquireStreamForApplication ..." << endl;
             }
 
+            //
+            //  In the HD fallback, 12G YCbCr 4:2:2 becomes 10 Bit YCrCb 4:2:2
+            //  and 12G RGB becomes 3G RGB (same frame buffer formats).
+            //
+            unsigned int dataFormatFlags = d.flags;
+            if (m_hdOn12GPort)
+            {
+                dataFormatFlags &= ~TwelveG;
+                if (rgb)
+                {
+                    dataFormatFlags |= ThreeG;
+                }
+            }
+
             m_stereo = dname.find("Stereo") != string::npos;
             m_3GA = IsVideoFormatA(f.value) || (!IsVideoFormatB(f.value) && useLevelA);
-            m_3G = (d.flags & ThreeG) || NTV2_IS_3G_FORMAT(f.value);
-            m_3GB = (m_3GA ? false : ((d.flags & ThreeG) || IsVideoFormatB(f.value)) && !IsVideoFormatA(f.value));
-            m_dualLink = d.flags & DualLink;
-            m_12G = d.flags & TwelveG;
+            const bool isThreeGDataFormat = (dataFormatFlags & ThreeG) != 0;
+            m_3G = isThreeGDataFormat || NTV2_IS_3G_FORMAT(f.value);
+            m_3GB = (m_3GA ? false : (isThreeGDataFormat || IsVideoFormatB(f.value)) && !IsVideoFormatA(f.value));
+            m_dualLink = (dataFormatFlags & DualLink) != 0;
+            m_12G = (dataFormatFlags & TwelveG) != 0;
             m_channels = channelsFromFormat(d.value);
             m_quad = NTV2_IS_QUAD_FRAME_FORMAT(f.value);
             m_quadQuad = NTV2_IS_QUAD_QUAD_FORMAT(f.value);
@@ -1405,6 +1429,11 @@ namespace AJADevices
                 else // YUV mono
                 {
                     routeMonoYUV(standard, f, d);
+                }
+
+                if (m_hdOn12GPort)
+                {
+                    mirrorSDIOut1OnSDIOut3(standard);
                 }
 
                 m_card->GetStandard(standard);
@@ -2095,6 +2124,39 @@ namespace AJADevices
         m_card->SetTsiFrameEnable(true, NTV2_CHANNEL1);
 
         routeHDMI(standard, dataFormat, true, true);
+    }
+
+    void KonaVideoDevice::mirrorSDIOut1OnSDIOut3(NTV2Standard standard)
+    {
+        //
+        //  HD video format selected with a 12G data format: send the
+        //  1.5G/3G signal of SDI Out 1 to SDI Out 3 (the 12G port) too.
+        //  open() already turned 6G/12G off on SDI Out 3 and gave it the
+        //  same 3G, Level B and RGB Level A conversion settings as SDI Out 1.
+        //
+
+        if (m_infoFeedback)
+        {
+            std::cout << "INFO: KONA mirroring SDI Out 1 on SDI Out 3\n";
+        }
+
+        ULWord vpidA = 0;
+        ULWord vpidB = 0;
+        m_card->GetSDIOutVPID(vpidA, vpidB, NTV2_CHANNEL1);
+        m_card->SetSDIOutVPID(vpidA, vpidB, NTV2_CHANNEL3);
+
+        m_card->SetSDIOutputStandard(NTV2_CHANNEL3, standard);
+        m_card->SetSDIOutputAudioSystem(NTV2_CHANNEL3, NTV2_AUDIOSYSTEM_1);
+        m_card->SetSDIOutputDS2AudioSystem(NTV2_CHANNEL3, NTV2_AUDIOSYSTEM_1);
+
+        NTV2OutputXptID linkASource = NTV2_XptBlack;
+        NTV2OutputXptID linkBSource = NTV2_XptBlack;
+        m_card->GetConnectedOutput(NTV2_XptSDIOut1Input, linkASource);
+        m_card->GetConnectedOutput(NTV2_XptSDIOut1InputDS2, linkBSource);
+        m_card->Connect(NTV2_XptSDIOut3Input, linkASource);
+        m_card->Connect(NTV2_XptSDIOut3InputDS2, linkBSource);
+
+        m_card->SetSDITransmitEnable(NTV2_CHANNEL3, true);
     }
 
     void KonaVideoDevice::routeQuadYUV(NTV2Standard standard, const KonaVideoFormat& f, const KonaDataFormat& d)
