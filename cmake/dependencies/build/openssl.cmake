@@ -36,6 +36,13 @@ LIST(APPEND _make_command ${_install_dir})
 LIST(APPEND _make_command "--vfx_platform")
 LIST(APPEND _make_command ${RV_VFX_CY_YEAR})
 
+IF(RV_TARGET_LINUX)
+  # Install the libraries where the rest of the build looks for them (lib64 on RHEL-like systems, lib elsewhere).
+  GET_FILENAME_COMPONENT(_openssl_libdir_name "${_lib_dir}" NAME)
+  LIST(APPEND _make_command "--libdir")
+  LIST(APPEND _make_command ${_openssl_libdir_name})
+ENDIF()
+
 IF(RV_TARGET_WINDOWS)
   LIST(APPEND _make_command "--perlroot")
   LIST(APPEND _make_command ${RV_DEPS_WIN_PERL_ROOT})

@@ -188,6 +188,9 @@ def configure() -> None:
     configure_args.append(f"--prefix={OUTPUT_DIR}")
     configure_args.append(f"--openssldir={OUTPUT_DIR}")
 
+    if platform.system() == "Linux" and LIB_DIR:
+        configure_args.append(f"--libdir={LIB_DIR}")
+
     # Skip building the test suite
     configure_args.append("no-tests")
 
@@ -260,6 +263,9 @@ if __name__ == "__main__":
 
     parser.add_argument("--vfx_platform", dest="vfx_platform", type=int, required=True)
 
+    # Library directory name (relative to the output dir) expected by the CMake side, e.g. "lib" or "lib64".
+    parser.add_argument("--libdir", dest="libdir", type=str, required=False, default="")
+
     parser.set_defaults(clean=False, configure=False, build=False, install=False)
 
     args = parser.parse_args()
@@ -280,6 +286,10 @@ if __name__ == "__main__":
             LIB_DIR = "lib"
         elif VFX_PLATFORM >= 2024:
             LIB_DIR = "lib64"
+
+    # Prefer the directory requested by CMake: it only uses lib64 on RHEL-like systems, so guessing from the VFX platform breaks on Debian-based distros.
+    if args.libdir:
+        LIB_DIR = args.libdir
 
     if args.clean:
         clean()
