@@ -17,7 +17,6 @@ import re
 import sys
 
 import yaml
-
 from _cci import conandata_versions
 from _common import PACKAGES_YML
 

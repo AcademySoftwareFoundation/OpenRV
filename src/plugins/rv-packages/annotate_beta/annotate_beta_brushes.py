@@ -3,9 +3,8 @@
 
 from dataclasses import dataclass
 
-from rv import commands
-
 import annotate_beta_constants as constants
+from rv import commands
 
 
 @dataclass(frozen=True)
