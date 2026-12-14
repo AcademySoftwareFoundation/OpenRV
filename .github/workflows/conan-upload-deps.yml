@@ -73,8 +73,10 @@ env:
 jobs:
   # ---------------------------------------------------------------------------
   # Validates that conan/profiles/common [replace_requires] is in sync with
-  # conan/packages.yml. Fails fast before any build jobs run.
-  # To fix: run `python3 conan/scripts/gen_profile_common.py` and commit.
+  # conan/packages.yml, and that every dep's cci_ref lists its version.
+  # Fails fast before any build jobs run.
+  # To fix: run `python3 conan/scripts/gen_profile_common.py` and commit,
+  # or `python3 conan/scripts/find_cci_ref.py <name> <version>` for a pin.
   # ---------------------------------------------------------------------------
   check-profile-sync:
     runs-on: ubuntu-latest
@@ -93,6 +95,9 @@ jobs:
 
       - name: Validate profiles/common matches packages.yml
         run: python3 conan/scripts/gen_profile_common.py --check
+
+      - name: Validate packages.yml CCI pins
+        run: python3 conan/scripts/validate_packages_yml.py --check-cci
 
   # ---------------------------------------------------------------------------
   # Reads conan/packages.yml and emits two matrices:

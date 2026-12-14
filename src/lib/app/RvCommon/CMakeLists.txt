@@ -46,6 +46,7 @@ SET(_sources
     RvDocument.cpp
     RvConsoleApplication.cpp
     RvApplication.cpp
+    RvLinkEvalValidator.cpp
     DiagnosticsView.cpp
     GLView.cpp
     GLWindow.cpp
