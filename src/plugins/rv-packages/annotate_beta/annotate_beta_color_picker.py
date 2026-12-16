@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Autodesk, Inc. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import shiboken6
 from PySide6 import QtCore, QtWidgets, QtGui
 
 _PRESETS = [
@@ -309,6 +310,7 @@ class ColorPickerPopup(QtWidgets.QFrame):
         layout.addWidget(self._picker)
         self.adjustSize()
         self._anchor_widget = None
+        self._filtered_windows = []
 
     def show_near(self, anchor_widget):
         """Position and show the popup beside anchor_widget, kept within its screen.
@@ -344,7 +346,13 @@ class ColorPickerPopup(QtWidgets.QFrame):
         self.move(x, y)
         self.show()
         self.raise_()
-        QtWidgets.QApplication.instance().installEventFilter(self)
+
+        # Watch only the anchor's windows: a Python filter on QApplication makes PySide wrap
+        # QtWebEngine objects built without RTTI, which crashes. Child windows include the GL viewer.
+        top_window = anchor_window.windowHandle()
+        self._filtered_windows = [top_window] + top_window.findChildren(QtGui.QWindow)
+        for window in self._filtered_windows:
+            window.installEventFilter(self)
 
     def eventFilter(self, watched, event):
         # Close on any press outside the popup. The anchor toggles the popup itself.
@@ -356,7 +364,11 @@ class ColorPickerPopup(QtWidgets.QFrame):
         return False
 
     def hideEvent(self, event):
-        QtWidgets.QApplication.instance().removeEventFilter(self)
+        # A watched window can be deleted while the popup is open; Qt already dropped its filter
+        for window in self._filtered_windows:
+            if shiboken6.isValid(window):
+                window.removeEventFilter(self)
+        self._filtered_windows = []
         # Clear hover state so no button shows as hovered when the popup reopens
         for widget in self.findChildren(QtWidgets.QWidget):
             if widget.testAttribute(QtCore.Qt.WA_UnderMouse):
