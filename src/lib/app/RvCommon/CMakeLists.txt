@@ -46,6 +46,7 @@ SET(_sources
     RvDocument.cpp
     RvConsoleApplication.cpp
     RvApplication.cpp
+    RvLinkEvalValidator.cpp
     DiagnosticsView.cpp
     GLView.cpp
     GLWindow.cpp
@@ -501,9 +502,11 @@ IF(RV_TARGET_LINUX)
     COMPONENTS ${_rvcommon_qt_components}
     REQUIRED
   )
+  # GLView queries the GLX visual of the viewport window.
+  FIND_PACKAGE(OpenGL REQUIRED)
   TARGET_LINK_LIBRARIES(
     ${_target}
-    PRIVATE X11 ${_rvcommon_link_libraries}
+    PRIVATE X11 OpenGL::GLX ${_rvcommon_link_libraries}
   )
 ENDIF()
 

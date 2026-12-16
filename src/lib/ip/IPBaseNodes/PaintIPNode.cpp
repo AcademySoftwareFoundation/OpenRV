@@ -11,14 +11,19 @@
 #include <IPCore/IPGraph.h>
 #include <TwkGLF/GL.h>
 #include <TwkGLText/TwkGLText.h>
+#include <TwkMath/Iostream.h>
 #include <exception>
 #include <optional>
+#include <ostream>
 #include <mutex>
+#include <optional>
 #include <stl_ext/string_algo.h>
 #include <cstdlib>
 #include <IPCore/ShaderCommon.h>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -278,6 +283,24 @@ namespace
         return entry;
     }
 
+    // Parses the "runs" property, a flat list of [start, length, flags] triples.
+    std::vector<PaintIPNode::TextRun> readTextRuns(const TwkContainer::Component* component)
+    {
+        constexpr size_t kValuesPerRun = 3;
+        std::vector<PaintIPNode::TextRun> runs;
+        const auto* runsProp = component->property<TwkContainer::IntProperty>("runs");
+        if (runsProp == nullptr)
+        {
+            return runs;
+        }
+        const std::vector<int>& values = runsProp->valueContainer();
+        for (size_t index = 0; index + kValuesPerRun <= values.size(); index += kValuesPerRun)
+        {
+            runs.push_back({values[index], values[index + 1], values[index + 2]});
+        }
+        return runs;
+    }
+
 } // namespace
 
 namespace IPCore
@@ -377,7 +400,9 @@ namespace IPCore
             rotateToStrokeP != nullptr && rotateToStrokeP->size() > 0 ? rotateToStrokeP->front() != 0 : defaults.rotateToStroke;
         const float angle = angleP != nullptr && angleP->size() > 0 ? angleP->front() : defaults.angle;
         const float squish = squishP != nullptr && squishP->size() > 0 ? squishP->front() : defaults.squish;
-        const unsigned int blendMode = blendModeP && blendModeP->size() ? blendModeP->front() : Paint::PolyLine::BlendNormal;
+        const auto blendMode = (blendModeP != nullptr && blendModeP->size() != 0)
+                                   ? static_cast<Paint::PolyLine::StampBlendMode>(blendModeP->front())
+                                   : Paint::PolyLine::StampBlendMode::Normal;
 
         p.width = width;
         p.color = color;
@@ -385,7 +410,8 @@ namespace IPCore
         p.debug = debug;
         p.join = (Path::JoinStyle)join;
         p.cap = (Path::CapStyle)cap;
-        p.mode = (Paint::PolyLine::Mode)mode;
+        p.mode =
+            blendMode == Paint::PolyLine::StampBlendMode::Eraser ? Paint::PolyLine::EraseMode : static_cast<Paint::PolyLine::Mode>(mode);
         p.splat = splat ? true : false;
         p.smoothingWidth = p.splat ? 0.25 : 1.0;
         p.version = version;
@@ -394,7 +420,7 @@ namespace IPCore
         p.duration = duration;
         p.hardness = hardness;
         p.tipTexture = brushEntry.has_value() ? brushEntry->tip : "";
-        p.stampBlendMode = (Paint::PolyLine::StampBlendMode)blendMode;
+        p.stampBlendMode = blendMode;
 
         // Per-point widths are present when widthP has one entry per point.
         // Allow widthP to lag pointsP by one: the Mu layer inserts the point and
@@ -485,10 +511,26 @@ namespace IPCore
         p.built = false;
     }
 
-    void PaintIPNode::LocalText::hash(std::ostream& o) const
+    void PaintIPNode::LocalCommand::hashGhostState(std::ostream& ostream) const
     {
-        Paint::Text::hash(o);
-        o << fontFamily << fontSize << fontWeight << fontStyle << textDecoration;
+        ostream << "g" << ghostOn;
+        if (ghostOn)
+        {
+            ostream << ghostColor;
+        }
+    }
+
+    void PaintIPNode::LocalText::hash(std::ostream& ostream) const
+    {
+        LocalPaintCommand<Paint::Text>::hash(ostream);
+        const auto [selectionStart, selectionEnd] = selection.value_or(std::pair{-1, -1});
+        ostream << fontFamily << fontSize << fontWeight << fontStyle << textDecoration << caret.value_or(-1) << selectionStart
+                << selectionEnd;
+        for (const TextRun& run : runs)
+        {
+            ostream << ';' << run.start << ',' << run.length << ',' << run.flags;
+        }
+        ostream << ';' << wrapWidth;
     }
 
     void PaintIPNode::compileTextComponent(Component* c)
@@ -526,6 +568,13 @@ namespace IPCore
         p.fontWeight = readProp<StringProperty>(c, "fontWeight", string("normal"));
         p.fontStyle = readProp<StringProperty>(c, "fontStyle", string("normal"));
         p.textDecoration = readProp<StringProperty>(c, "textDecoration", string("none"));
+        p.caret = readProp<IntProperty>(c, "caret", std::optional<int>{});
+        const IntProperty* selectionProp = c->property<IntProperty>("selection");
+        p.selection = (selectionProp != nullptr && selectionProp->size() == 2)
+                          ? std::optional{std::pair{(*selectionProp)[0], (*selectionProp)[1]}}
+                          : std::nullopt;
+        p.runs = readTextRuns(c);
+        p.wrapWidth = readProp<FloatProperty>(c, "wrapWidth", 0.0f);
     }
 
     void PaintIPNode::compileRectComponent(Component* c)

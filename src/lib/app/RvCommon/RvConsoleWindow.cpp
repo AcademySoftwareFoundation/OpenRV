@@ -106,9 +106,7 @@ namespace Rv
         // RV relies on quitOnLastWindowClosed; a log window must not keep it alive.
         setAttribute(Qt::WA_QuitOnClose, false);
         bool doRedirect = (getenv("RV_NO_CONSOLE_REDIRECT") == 0);
-        // setAttribute(Qt::WA_MacBrushedMetal);
 
-#if defined(NDEBUG) || defined(PLATFORM_WINDOWS)
         if (doRedirect)
         {
             m_stdoutBuf = cout.rdbuf();
@@ -122,7 +120,6 @@ namespace Rv
             m_cout = new ostream(m_stdoutBuf);
             m_cerr = new ostream(m_stderrBuf);
         }
-#endif
         RV_QSETTINGS;
 
         settings.beginGroup("Console");

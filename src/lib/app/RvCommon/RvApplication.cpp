@@ -10,6 +10,7 @@
 #include <RvCommon/RvApplication.h>
 #include <RvCommon/RvConsoleWindow.h>
 #include <RvCommon/RvDocument.h>
+#include <RvCommon/RvLinkEvalValidator.h>
 #include <RvCommon/RvNetworkDialog.h>
 #include <RvCommon/RvPreferences.h>
 #include <RvCommon/RvProfileManager.h>
@@ -401,9 +402,14 @@ namespace Rv
         qInstallMessageHandler(myMsgHandlerQT);
         init();
 
+        // Tooltip animations run on main-thread timers and delay viewer paints (late frames) during playback.
+        QApplication::setEffectEnabled(Qt::UI_AnimateTooltip, false);
+        QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);
+
         pthread_mutex_init(&m_deleteLock, 0);
         m_timer = new QTimer(this);
         m_timer->setObjectName("RvApplication::m_timer");
+        m_timer->setTimerType(Qt::PreciseTimer);
         connect(m_timer, SIGNAL(timeout()), this, SLOT(heartbeat()));
         m_timer->start(int(1.0 / 120.0 * 1000.0));
         m_fireTimer.start();
@@ -1433,21 +1439,9 @@ namespace Rv
         for (int i = 0; i < avNew.size(); ++i)
         {
             string s(avNew[i]);
-            if (s == "-eval" || s == "-pyeval" && i < avNew.size() - 1)
+            if ((s == "-eval" || s == "-pyeval") && i + 1 < avNew.size())
             {
-                //
-                //  Check for allowed evals (used by shotgrid).
-                //  XXX in the long run we need to change shotgrid to not use
-                //  these.
-                //
-                string s2(avNew[i + 1]);
-                string ok1("launchTimeline");
-                string ok2("compareFromVersionIDs");
-                string ok3("sessionFromVersionIDs");
-                string ok4("shotgrid_review_app");
-
-                if (s2.find(ok1) != string::npos || s2.find(ok2) != string::npos || s2.find(ok3) != string::npos
-                    || s2.find(ok4) != string::npos)
+                if (isAllowedRvLinkEval(avNew[i + 1]))
                 {
                     //
                     // When using -eval, we need to bootstrap the tk-rv engine
@@ -1458,13 +1452,17 @@ namespace Rv
                     av.push_back(avNew[i + 1]);
                 }
                 else
+                {
                     cerr << "ERROR: sorry -eval/pyeval are no longer allowed "
                             "in rvlink URLs for security reasons."
                          << endl;
+                }
                 ++i;
             }
             else
+            {
                 av.push_back(avNew[i]);
+            }
         }
     }
 

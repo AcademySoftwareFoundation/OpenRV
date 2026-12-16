@@ -595,6 +595,12 @@ FUNCTION(rv_stage)
     ENDIF()
 
     ADD_DEPENDENCIES(image_formats ${arg_TARGET})
+    # Record the plugin file so formats.gto is regenerated whenever the plugin is rebuilt (see makeFBIOformats).
+    SET_PROPERTY(
+      TARGET image_formats
+      APPEND
+      PROPERTY RV_PLUGIN_FILES "$<TARGET_FILE:${arg_TARGET}>"
+    )
     ADD_DEPENDENCIES(${arg_TARGET} dependencies)
 
     ADD_SHARED_LIBRARY_LIST(${arg_TARGET})
@@ -625,6 +631,12 @@ FUNCTION(rv_stage)
     ENDIF()
 
     ADD_DEPENDENCIES(movie_formats ${arg_TARGET})
+    # Record the plugin file so movieformats.gto is regenerated whenever the plugin is rebuilt (see makeMovieIOformats).
+    SET_PROPERTY(
+      TARGET movie_formats
+      APPEND
+      PROPERTY RV_PLUGIN_FILES "$<TARGET_FILE:${arg_TARGET}>"
+    )
     ADD_DEPENDENCIES(${arg_TARGET} dependencies)
 
     ADD_SHARED_LIBRARY_LIST(${arg_TARGET})

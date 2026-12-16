@@ -294,3 +294,20 @@ cmake --install _build --prefix _install
 ### 14. Building with Docker
 
 Building with Docker is currently only supported on Rocky Linux. Please refer to the Rocky Linux setup instructions for details.
+
+### 15. Supported flex versions
+
+Open RV uses flex to generate the Mu and Gto lexers at configure time. Their `FlexLexer.h` headers are bundled with Open RV and follow the version of the flex found by the build.
+
+| flex version      | Status                                         |
+| ----------------- | ---------------------------------------------- |
+| 2.5.x             | Supported                                      |
+| 2.6.0 to 2.6.4    | Supported, including Apple flex 2.6.4          |
+| 2.6.5 to 2.6.8    | Not supported: configure stops with an error   |
+| 2.6.9 to 2.6.17   | Supported                                      |
+| 2.7.x             | Supported, verified up to 2.7.17               |
+| Newer than 2.7.17 | Configure prints a warning and continues       |
+
+On macOS, the build uses the Apple flex in `/usr/bin` when it exists, and otherwise the first flex on `PATH` (for example, Homebrew flex).
+
+When the flex version changes, the next configure regenerates the lexers, so existing build folders keep working.
