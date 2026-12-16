@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Export every recipe declared in conan/packages.yml into the local Conan cache.
+"""Export every recipe of one VFX year into the local Conan cache.
 
-Each recipe is exported from the cloned conan-center-index (CCI_DIR env var)
-under @openrv/<channel> so that replace_requires in conan/profiles/common can
+Exports conan/packages/common.yml and the year's cyYYYY.yml. Each recipe is
+exported from a conan-center-index repo (CCI_DIR env var) under
+@openrv/<channel> so that replace_requires in conan/profiles/common_cyYYYY can
 resolve transitive deps locally during the build step. Every dep is exported
 from its cci_ref commit, never from the clone's checked-out commit.
 
+Usage:
+    python3 conan/scripts/export_recipes.py --vfx-platform CY2026
+
 Environment variables:
-    CCI_DIR    - Path to the cloned conan-center-index repo (required).
+    CCI_DIR    - Path to a conan-center-index repo with an "origin" remote (required).
     CONAN_EXEC - Full path to the conan binary (optional; defaults to "conan").
 """
 
+import argparse
 import io
 import os
 import subprocess
@@ -26,7 +31,7 @@ from _common import CONAN_USER, conan_exec, load_packages
 def patch_conandata(recipe_path: Path, dep: dict) -> None:
     """Inject a missing version entry into the CCI recipe's conandata.yml.
 
-    When packages.yml provides source_url/source_sha256 for a version that
+    When conan/packages/ provides source_url/source_sha256 for a version that
     CCI's conandata.yml does not list, this adds the entry so that the
     recipe's source() method can download the tarball.
     """
@@ -89,13 +94,17 @@ def extract_pinned_recipe(cci_dir: Path, dep: dict) -> Path:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Export every recipe of one VFX year into the local Conan cache.")
+    parser.add_argument("--vfx-platform", required=True, help="VFX year, e.g. CY2026")
+    args = parser.parse_args()
+
     cci_dir = os.environ.get("CCI_DIR")
     if not cci_dir:
         print("error: CCI_DIR environment variable is not set.", file=sys.stderr)
         sys.exit(1)
 
     conan = conan_exec()
-    pkgs = load_packages()
+    pkgs = load_packages(args.vfx_platform)
 
     try:
         fetch_pinned_refs(Path(cci_dir), pkgs["deps"])
@@ -105,7 +114,7 @@ def main() -> None:
 
     # Intentionally exports ALL deps, including windows_only entries, on
     # every platform. Exporting is cheap (no compilation) and ensures that
-    # replace_requires in profiles/common can resolve on all platforms.
+    # replace_requires in profiles/common_cyYYYY can resolve on all platforms.
     # Platform filtering happens at build time in conan_install_target.py.
     failures: list[str] = []
     for dep in pkgs["deps"]:

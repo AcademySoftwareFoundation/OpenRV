@@ -17,22 +17,49 @@ Dependencies **not** managed by Conan (built from source or found from the syste
 
 ```
 conan/
+├── packages/
+│   ├── common.yml                # Deps that do not change with the VFX year (@openrv/common)
+│   └── cy2026.yml                # CY2026 deps (@openrv/vfx2026)
 ├── profiles/
-│   ├── common                    # Shared settings (openssl override, libjpeg replacement)
-│   ├── arm64_apple_debug         # macOS ARM64 Debug
-│   ├── arm64_apple_release       # macOS ARM64 Release
-│   ├── x86_64_apple_debug        # macOS x86_64 Debug
-│   ├── x86_64_apple_release      # macOS x86_64 Release
-│   ├── x86_64_rocky8             # Linux Rocky 8 Release
-│   ├── x86_64_rocky8_debug       # Linux Rocky 8 Debug
-│   ├── x86_64_rocky8_cy2026      # Linux Rocky 8 Release, CY2026 (GCC 14, gcc-toolset-14)
-│   ├── x86_64_rocky8_cy2026_debug # Linux Rocky 8 Debug, CY2026 (GCC 14, gcc-toolset-14)
-│   ├── x86_64_rocky9_cy2026      # Linux Rocky 9 Release, CY2026 (GCC 14, gcc-toolset-14)
-│   ├── x86_64_rocky9_cy2026_debug # Linux Rocky 9 Debug, CY2026 (GCC 14, gcc-toolset-14)
-│   ├── x86_64_windows            # Windows x64 Release
-│   └── x86_64_windows_debug      # Windows x64 Debug
+│   ├── common_cy2026             # Generated: [replace_requires] + vfx_platform for CY2026
+│   ├── arm64_apple_{release,debug}_cy2026    # macOS ARM64
+│   ├── x86_64_rocky8_cy2026[_debug]          # Linux Rocky 8, GCC 14 (gcc-toolset-14)
+│   ├── x86_64_rocky9_cy2026[_debug]          # Linux Rocky 9, GCC 14 (gcc-toolset-14)
+│   └── x86_64_windows_cy2026[_debug]         # Windows x64
+├── scripts/                      # Generators, validators and CI helpers
 └── README.md
 ```
+
+## VFX Reference Platform years
+
+The Conan path on `main` supports the latest VFX year only, CY2026 today. The
+layout supports several years at once: each year has its own package file,
+generated profile and platform profiles, and the scripts and upload workflow
+handle every year present. Every platform profile ends in the year it builds
+and includes that year's generated `common_cyYYYY` profile. That profile:
+
+- redirects every Conan-managed dep to `<name>/<version>@openrv/common` or
+  `@openrv/vfxYYYY` with `[replace_requires]`, and
+- sets `openrv/*:vfx_platform=CYYYYY`, which makes `openrvcore-conanfile.py`
+  read `conan/packages/common.yml` plus `conan/packages/cyYYYY.yml`.
+
+Picking the profile picks the year. Do not pass a `-o vfx_platform=` that
+differs from the profile's year: the conanfile would pin one year's versions
+while `[replace_requires]` redirects to the other's.
+
+### Adding or retiring a year
+
+1. Add `conan/packages/cyYYYY.yml` with that year's deps from
+   `cmake/defaults/CYYYYY.cmake`, each pinned with
+   `conan/scripts/find_cci_ref.py <name> <version>`.
+2. Copy each `*_cy<previous>` platform profile to `*_cyYYYY`, set its
+   compiler versions, and point its include at `common_cyYYYY`.
+3. Run `python3 conan/scripts/gen_profile_common.py`.
+4. Add the year to the `vfx_platform` option in `conanfile.py`, the
+   gcc-toolset mapping in `.github/workflows/conan-upload-deps.yml`, and the
+   matrix in `.github/workflows/conan.yml`.
+5. To retire a year, delete its `cyYYYY.yml`, its profiles and its
+   `common_cyYYYY`, and remove it from the same three places.
 
 ## Quick Start
 
@@ -40,8 +67,8 @@ conan/
 
 - Conan 2.x (`pip install conan>=2.0`)
 - CMake 3.24+
-- Qt 6.5.3 (set `QT_HOME` environment variable)
-- **Windows only:** Python 3.x on the system PATH, or set `WIN_PYTHON_DIR` to its MSYS2-style path (default: `/c/Python311`)
+- Qt 6.8.3 for CY2026 (set the `QT_HOME` environment variable)
+- **Windows only:** Python 3.x on the system PATH, or set `WIN_PYTHON_DIR` to its MSYS2-style path (default: `/c/Python313`)
 
 ### Build
 
@@ -58,31 +85,33 @@ conan build conanfile.py -of build/Release -pr:a conan/profiles/<your-profile>
 
 ### Platform Examples
 
-#### macOS (Apple Silicon, Debug)
+#### macOS (Apple Silicon, Debug, CY2026)
 
 ```bash
 conan export openrvcore-conanfile.py
-conan install conanfile.py --build=missing -pr:a conan/profiles/arm64_apple_debug -of build/Release
-conan build conanfile.py -of build/Release -pr:a conan/profiles/arm64_apple_debug
+conan install conanfile.py --build=missing -pr:a conan/profiles/arm64_apple_debug_cy2026 -of build/Release
+conan build conanfile.py -of build/Release -pr:a conan/profiles/arm64_apple_debug_cy2026
 ```
 
-#### Linux (Rocky 8)
+#### Linux (Rocky 8, CY2026)
+
+Enable gcc-toolset-14 first (`source /opt/rh/gcc-toolset-14/enable`).
 
 ```bash
 conan export openrvcore-conanfile.py
-conan install conanfile.py --build=missing -pr:a conan/profiles/x86_64_rocky8 -of build/Release
-conan build conanfile.py -of build/Release -pr:a conan/profiles/x86_64_rocky8
+conan install conanfile.py --build=missing -pr:a conan/profiles/x86_64_rocky8_cy2026 -of build/Release
+conan build conanfile.py -of build/Release -pr:a conan/profiles/x86_64_rocky8_cy2026
 ```
 
-#### Windows
+#### Windows (CY2026)
 
 ```bash
-# If Python is not at C:\Python311, set WIN_PYTHON_DIR (MSYS2-style path):
-export WIN_PYTHON_DIR="/c/Python310"
+# If Python is not at C:\Python313, set WIN_PYTHON_DIR (MSYS2-style path):
+export WIN_PYTHON_DIR="/c/Python313"
 
 conan export openrvcore-conanfile.py
-conan install conanfile.py --build=missing -pr:a conan/profiles/x86_64_windows -of build/Release
-conan build conanfile.py -of build/Release -pr:a conan/profiles/x86_64_windows
+conan install conanfile.py --build=missing -pr:a conan/profiles/x86_64_windows_cy2026 -of build/Release
+conan build conanfile.py -of build/Release -pr:a conan/profiles/x86_64_windows_cy2026
 ```
 
 ### Traditional Build (Without Conan)
@@ -90,35 +119,17 @@ conan build conanfile.py -of build/Release -pr:a conan/profiles/x86_64_windows
 The traditional build-from-source mode remains the default and is unaffected:
 
 ```bash
-cmake -B _build_debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DRV_DEPS_QT_LOCATION=$QT_HOME -DRV_VFX_PLATFORM=CY2024
+cmake -B _build_debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DRV_DEPS_QT_LOCATION=$QT_HOME -DRV_VFX_PLATFORM=CY2026
 cmake --build _build_debug --target main_executable
 ```
 
 ## Conan-Managed Dependencies
 
-| Package | Version | Shared | Notes |
-| ------- | ------- | ------ | ----- |
-| zlib | 1.3.1 | Yes | |
-| boost | 1.82.0 | Yes | Pinned revision for reproducibility |
-| imath | 3.2.1 | Yes | |
-| openexr | 3.2.5 | Yes | CY2024 aligned |
-| openssl | 3.5.10 | Yes | Overridden via `replace_requires` in profiles |
-| dav1d | 1.5.3 | Yes | AV1 codec |
-| libjpeg-turbo | 2.1.4 | Yes | Replaces libjpeg via `replace_requires` |
-| libpng | 1.6.55 | Yes | |
-| openjpeg | 2.5.4 | Yes | |
-| openjph | 0.26.3 | Yes | `with_tiff=False` to avoid libjpeg conflict |
-| libwebp | 1.2.1 | No | Static |
-| libraw | 0.21.1 | Yes | `with_jpeg=libjpeg-turbo`, `with_jasper=False` |
-| libatomic_ops | 7.10.0 | No | Static, GC dependency |
-| pcre2 | 10.44 | Yes | Windows only |
-
-## Profiles
-
-The `common` profile is included by all platform profiles and contains:
-
-- `openssl/*: openssl/3.5.10` (overrides transitive OpenSSL versions)
-- `libjpeg/*: libjpeg-turbo/2.1.4` (replaces libjpeg with libjpeg-turbo globally)
+The versions, options and CCI recipe pins live in `conan/packages/`. After
+editing those files, run `python3 conan/scripts/gen_profile_common.py`; the
+pre-commit hooks and the upload workflow fail when the generated profiles are
+out of date. `.github/workflows/conan-upload-deps.yml` builds every dep for
+every year and uploads it to the ASWF Conan remote.
 
 All profiles set `compiler.cppstd=17` and `compiler.libcxx=libc++` (macOS) or equivalent.
 
@@ -126,9 +137,10 @@ All profiles set `compiler.cppstd=17` and `compiler.libcxx=libc++` (macOS) or eq
 
 | File | Description |
 | ---- | ----------- |
-| `conanfile.py` | Consuming recipe that inherits from openrvcore, sets VFX platform and package options |
+| `conanfile.py` | Consuming recipe that inherits from openrvcore, declares the VFX platform option and package options |
 | `openrvcore-conanfile.py` | Python-requires base class: dependency declarations, CMake toolchain generation |
-| `conan/profiles/common` | Shared profile settings (`replace_requires`) |
+| `conan/packages/*.yml` | Conan-managed deps: `common.yml` plus one `cyYYYY.yml` per VFX year |
+| `conan/profiles/common_cyYYYY` | Generated per-year `replace_requires` and `vfx_platform` |
 | `cmake/macros/rv_find_dependency.cmake` | Find-first dispatcher that handles Conan INTERFACE targets generically |
 | `cmake/macros/rv_create_std_deps_vars.cmake` | Target resolution helpers (`RV_EXTRACT_LINK_TARGETS`, `RV_RESOLVE_IMPORTED_LOCATION`) |
 
@@ -157,4 +169,4 @@ When Conan provides Boost, the OIIO ExternalProject sub-build may pick up Homebr
 
 ### libjpeg vs libjpeg-turbo conflict
 
-The `common` profile uses `replace_requires` to substitute `libjpeg` with `libjpeg-turbo` globally. If you see a "Provide Conflict" error, ensure you're using a profile that includes `common`.
+The `common_cyYYYY` profiles use `replace_requires` to substitute `libjpeg` with `libjpeg-turbo` globally. If you see a "Provide Conflict" error, ensure you're using a profile that includes one of them.

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build a single target package from conan/packages.yml using conan install.
+"""Build a single target package from conan/packages/ using conan install.
 
 Usage:
-    python3 conan/scripts/conan_install_target.py <name> <version> <profile>
+    python3 conan/scripts/conan_install_target.py --vfx-platform CY2026 <name> <version> <profile>
 
-Reads packages.yml to look up the dep's channel and options, then runs:
+Reads common.yml and the year's cyYYYY.yml to look up the dep's channel and
+options, then runs:
     conan install --requires=<name>/<version>@openrv/<channel>
         --build=missing --build=b2/* --build=meson/* --build=nasm/*
         -pr:a ./conan/profiles/<profile>
@@ -25,15 +26,18 @@ from _common import CONAN_USER, PROFILES_DIR, conan_exec, find_dep, is_active_de
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--vfx-platform", required=True, help="VFX year, e.g. CY2026")
     parser.add_argument("name")
     parser.add_argument("version")
     parser.add_argument("profile")
     args = parser.parse_args()
 
-    pkgs = load_packages()
+    pkgs = load_packages(args.vfx_platform)
     dep = find_dep(pkgs, args.name, args.version)
     if dep is None:
-        print(f"::error::{args.name}/{args.version} not found in conan/packages.yml", file=sys.stderr)
+        print(
+            f"::error::{args.name}/{args.version} not found in conan/packages/ for {args.vfx_platform}", file=sys.stderr
+        )
         sys.exit(1)
 
     channel = dep["channel"]
@@ -52,7 +56,7 @@ def main() -> None:
         profile_path,
     ]
 
-    # Append options from ALL deps in packages.yml, not just the target.
+    # Append options from ALL deps of this year, not just the target.
     # The consumer (openrvcore-conanfile.py) sets options for every dep at
     # once, so transitive deps like zlib get shared=True. We must match
     # those options here so the built package_id is identical to what the

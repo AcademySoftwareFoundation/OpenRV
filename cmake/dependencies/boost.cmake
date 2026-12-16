@@ -205,5 +205,38 @@ ELSE()
       LIST(APPEND _boost_stage_targets Boost::${_boost_extra})
     ENDIF()
   ENDFOREACH()
-  RV_STAGE_DEPENDENCY_LIBS(TARGET ${_target} TARGET_LIBS ${_boost_stage_targets})
+  # Conan's Boost::system has no library because Boost.System is header-only since 1.69, but b2 still builds the stub and Boost 1.88's chrono and filesystem
+  # link to it. Copy the stub from the package so they load at runtime.
+  IF(RV_TARGET_WINDOWS)
+    FILE(GLOB _boost_system_stub "${_bin_dir}/boost_system*.dll")
+    SET(_boost_system_stub_dir
+        ${RV_STAGE_BIN_DIR}
+    )
+  ELSE()
+    FILE(GLOB _boost_system_stub "${_lib_dir}/libboost_system*${CMAKE_SHARED_LIBRARY_SUFFIX}*")
+    SET(_boost_system_stub_dir
+        ${RV_STAGE_LIB_DIR}
+    )
+  ENDIF()
+  SET(_boost_system_stub_commands
+      ""
+  )
+  IF(_boost_system_stub)
+    LIST(
+      APPEND
+      _boost_system_stub_commands
+      COMMAND
+      ${CMAKE_COMMAND}
+      -E
+      make_directory
+      ${_boost_system_stub_dir}
+      COMMAND
+      ${CMAKE_COMMAND}
+      -E
+      copy_if_different
+      ${_boost_system_stub}
+      ${_boost_system_stub_dir}
+    )
+  ENDIF()
+  RV_STAGE_DEPENDENCY_LIBS(TARGET ${_target} TARGET_LIBS ${_boost_stage_targets} PRE_COMMANDS ${_boost_system_stub_commands})
 ENDIF()
