@@ -87,6 +87,8 @@ def test_python_distribution(python_home: str, variant: str) -> None:
                     "import ssl",
                     "import _ssl",
                     "import zlib",
+                    # Compiled and loaded zlib versions, to check which zlib the build used
+                    "print('zlib', zlib.ZLIB_VERSION, zlib.ZLIB_RUNTIME_VERSION)",
                 ]
             ),
         ]
