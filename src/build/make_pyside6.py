@@ -203,6 +203,9 @@ def prepare() -> None:
 
                 cmakelist.write(new_line)
 
+    patch_shiboken_deprecated_enum_switch()
+    patch_webengine_fullscreen_request()
+
     # PySide6/shiboken6's generated bindings trigger thousands of
     # -Wcast-function-type-mismatch warnings from the intentional PyMethodDef
     # function-pointer cast pattern used throughout CPython's C API. This warning
@@ -245,6 +248,80 @@ def prepare() -> None:
 
     with open(shiboken_helpers_path, "w") as shiboken_helpers:
         shiboken_helpers.write(new_content)
+
+
+def _find_qt_header(module: str, header: str) -> str | None:
+    """
+    Return the path of a Qt module header, or None if the module is not installed.
+    """
+    candidates = [
+        os.path.join(QT_OUTPUT_DIR, "lib", f"{module}.framework", "Headers", header),
+        os.path.join(QT_OUTPUT_DIR, "include", module, header),
+    ]
+    return next((path for path in candidates if os.path.exists(path)), None)
+
+
+def _replace_in_source_file(path: str, old: str, new: str) -> None:
+    """
+    Replace exactly one occurrence of old with new, keeping the file's line endings.
+    """
+    with open(path, newline="") as f:
+        content = f.read()
+
+    if "\r\n" in content:
+        old = old.replace("\n", "\r\n")
+        new = new.replace("\n", "\r\n")
+
+    if new in content:
+        print(f"{path} is already patched; skipping.")
+        return
+
+    if content.count(old) != 1:
+        raise RuntimeError(f"Failed to patch {path}: the expected text was not found. Upstream likely changed.")
+
+    with open(path, "w", newline="") as f:
+        f.write(content.replace(old, new))
+
+
+def patch_shiboken_deprecated_enum_switch() -> None:
+    """
+    Close the deprecated enum value switch even when every value is deprecated.
+
+    Shiboken 6.5.3 only writes the closing brace together with the default case,
+    which produces uncompilable code for enums like QWebEnginePage::PermissionPolicy
+    in Qt 6.5.4+. Newer shiboken releases always close the switch.
+    """
+    _replace_in_source_file(
+        os.path.join(SOURCE_DIR, "sources", "shiboken6", "generator", "shiboken", "cppgenerator.cpp"),
+        '        c << "default:\\n" << indent << "break;\\n" << outdent << "}\\n";\n',
+        '        c << "default:\\n" << indent << "break;\\n" << outdent;\n    c << "}\\n";\n',
+    )
+
+
+def patch_webengine_fullscreen_request() -> None:
+    """
+    Fix the QWebEngineFullScreenRequest bindings for Qt 6.5.4+.
+
+    Those Qt versions add an inline default constructor that delegates with a lambda.
+    Shiboken 6.5.3 misreads the lambda's parameter as a QWebEngineFullScreenRequest(bool)
+    constructor, so remove it and use the real default constructor instead.
+    Qt 6.5.3 does not have that constructor and is left untouched.
+    """
+    header = _find_qt_header("QtWebEngineCore", "qwebenginefullscreenrequest.h")
+    if header is None:
+        return
+
+    with open(header) as f:
+        if "QWebEngineFullScreenRequest() :" not in f.read():
+            return
+
+    _replace_in_source_file(
+        os.path.join(SOURCE_DIR, "sources", "pyside6", "PySide6", "QtWebEngineCore", "typesystem_webenginecore.xml"),
+        '  <value-type name="QWebEngineFullScreenRequest"/>\n',
+        '  <value-type name="QWebEngineFullScreenRequest" default-constructor="QWebEngineFullScreenRequest()">\n'
+        '      <modify-function signature="QWebEngineFullScreenRequest(bool)" remove="all"/>\n'
+        "  </value-type>\n",
+    )
 
 
 def remove_broken_shortcuts(python_home: str) -> None:
