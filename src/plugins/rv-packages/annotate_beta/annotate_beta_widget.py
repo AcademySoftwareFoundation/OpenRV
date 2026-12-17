@@ -440,12 +440,12 @@ class _EraserPanel(_SliderPanel):
 class _BlendModeGroup(QtWidgets.QWidget):
     """Normal / Burn / Dodge blend mode buttons."""
 
-    color_modifier_changed = QtCore.Signal(str)  # ColorModifier value
+    blend_mode_changed = QtCore.Signal(int)  # StampBlendMode value
 
     _BLEND_MODES = (
-        (constants.ColorModifier.NORMAL, "normal", "Normal"),
-        (constants.ColorModifier.DARKEN, "burn", "Burn"),
-        (constants.ColorModifier.ADDITIVE, "dodge", "Dodge"),
+        (constants.StampBlendMode.NORMAL, "normal", "Normal"),
+        (constants.StampBlendMode.BURN, "burn", "Burn"),
+        (constants.StampBlendMode.DODGE, "dodge", "Dodge"),
     )
 
     def __init__(self, parent=None):
@@ -460,13 +460,13 @@ class _BlendModeGroup(QtWidgets.QWidget):
         for (key, icon_name, tooltip), position in zip(self._BLEND_MODES, positions, strict=True):
             button = _tool_button(tooltip, icon_name=icon_name)
             button.setProperty("grouppos", position)
-            button.clicked.connect(partial(self.color_modifier_changed.emit, key))
+            button.clicked.connect(partial(self.blend_mode_changed.emit, key))
             self._group.addButton(button)
             self._buttons[key] = button
             layout.addWidget(button, alignment=QtCore.Qt.AlignHCenter)
-        self._buttons[constants.ColorModifier.NORMAL].setChecked(True)
+        self._buttons[constants.StampBlendMode.NORMAL].setChecked(True)
 
-    def set_color_modifier(self, mode):
+    def set_blend_mode(self, mode):
         button = self._buttons.get(mode)
         if button:
             button.setChecked(True)
@@ -477,26 +477,26 @@ class _BlendModeGroup(QtWidgets.QWidget):
         if button:
             button.setEnabled(enabled)
             if not enabled and button.isChecked():
-                self._buttons[constants.ColorModifier.NORMAL].setChecked(True)
-                self.color_modifier_changed.emit(constants.ColorModifier.NORMAL)
+                self._buttons[constants.StampBlendMode.NORMAL].setChecked(True)
+                self.blend_mode_changed.emit(constants.StampBlendMode.NORMAL)
 
 
 class _PenPanel(_SliderPanel):
     """Size and opacity sliders, and the blend mode buttons."""
 
-    color_modifier_changed = QtCore.Signal(str)
+    blend_mode_changed = QtCore.Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._add_sliders()
         _add_divider(self._layout)
         self._blend_modes = _BlendModeGroup()
-        self._blend_modes.color_modifier_changed.connect(self.color_modifier_changed)
+        self._blend_modes.blend_mode_changed.connect(self.blend_mode_changed)
         self._layout.addWidget(self._blend_modes)
         self._layout.addStretch()
 
-    def set_color_modifier(self, mode):
-        self._blend_modes.set_color_modifier(mode)
+    def set_blend_mode(self, mode):
+        self._blend_modes.set_blend_mode(mode)
 
     def set_blend_mode_enabled(self, mode, enabled):
         self._blend_modes.set_blend_mode_enabled(mode, enabled)
@@ -1123,7 +1123,7 @@ class AnnotateSecondaryPanel(_StyledWidget):
     size_changed = QtCore.Signal(int)
     opacity_changed = QtCore.Signal(int)
     filled_changed = QtCore.Signal(bool)
-    color_modifier_changed = QtCore.Signal(str)
+    blend_mode_changed = QtCore.Signal(int)
     eraser_brush_changed = QtCore.Signal(str)
     brush_changed = QtCore.Signal(str, object)
     font_family_changed = QtCore.Signal(str)
@@ -1173,7 +1173,7 @@ class AnnotateSecondaryPanel(_StyledWidget):
             panel.opacity_changed.connect(self.opacity_changed)
         self._blend_panels = (self._pen_panel, self._brush_panel)
         for panel in self._blend_panels:
-            panel.color_modifier_changed.connect(partial(self._on_color_modifier_changed, panel))
+            panel.blend_mode_changed.connect(partial(self._on_blend_mode_changed, panel))
         self._shape_panel.filled_changed.connect(self.filled_changed)
         self._eraser_panel.eraser_brush_changed.connect(self.eraser_brush_changed)
         self._brush_panel.brush_changed.connect(self.brush_changed)
@@ -1184,9 +1184,9 @@ class AnnotateSecondaryPanel(_StyledWidget):
         self._text_panel.font_underline_changed.connect(self.font_underline_changed)
         self._text_panel.opacity_changed.connect(self.opacity_changed)
 
-    def _on_color_modifier_changed(self, panel, mode):
+    def _on_blend_mode_changed(self, panel, mode):
         if self._stack.currentWidget() is panel:
-            self.color_modifier_changed.emit(mode)
+            self.blend_mode_changed.emit(mode)
 
     def set_page_for_tool(self, tool):
         page = _TOOLS[tool].page
@@ -1211,9 +1211,9 @@ class AnnotateSecondaryPanel(_StyledWidget):
     def set_filled(self, value):
         self._shape_panel.set_filled(value)
 
-    def set_color_modifier(self, mode):
+    def set_blend_mode(self, mode):
         for panel in self._blend_panels:
-            panel.set_color_modifier(mode)
+            panel.set_blend_mode(mode)
 
     def set_blend_mode_enabled(self, mode, enabled):
         for panel in self._blend_panels:
@@ -1407,7 +1407,7 @@ class AnnotateToolbarWidget(QtWidgets.QWidget):
     size_changed = QtCore.Signal(int)
     opacity_changed = QtCore.Signal(int)
     filled_changed = QtCore.Signal(bool)
-    color_modifier_changed = QtCore.Signal(str)
+    blend_mode_changed = QtCore.Signal(int)
     eraser_brush_changed = QtCore.Signal(str)
     brush_changed = QtCore.Signal(str, object)
     font_family_changed = QtCore.Signal(str)
@@ -1453,7 +1453,7 @@ class AnnotateToolbarWidget(QtWidgets.QWidget):
         self._panel.size_changed.connect(self.size_changed)
         self._panel.opacity_changed.connect(self.opacity_changed)
         self._panel.filled_changed.connect(self.filled_changed)
-        self._panel.color_modifier_changed.connect(self.color_modifier_changed)
+        self._panel.blend_mode_changed.connect(self.blend_mode_changed)
         self._panel.eraser_brush_changed.connect(self.eraser_brush_changed)
         self._panel.brush_changed.connect(self.brush_changed)
         self._panel.font_family_changed.connect(self.font_family_changed)

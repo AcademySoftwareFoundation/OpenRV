@@ -182,8 +182,8 @@ class AnnotateBetaMode(rvtypes.MinorMode):
                 color=color if color.isValid() else QtGui.QColor(constants.DEFAULT_COLOR),
                 size=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_size", constants.DEFAULT_SIZE),
                 opacity=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_opacity", constants.DEFAULT_OPACITY),
-                color_modifier=commands.readSettings(
-                    constants.SETTINGS_GROUP, f"{tool}_color_modifier", constants.ColorModifier.NORMAL
+                blend_mode=commands.readSettings(
+                    constants.SETTINGS_GROUP, f"{tool}_blend_mode", constants.StampBlendMode.NORMAL
                 ),
                 filled=commands.readSettings(constants.SETTINGS_GROUP, f"{tool}_filled", False),
             )
@@ -235,7 +235,7 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_color", state.color.name())
         commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_size", state.size)
         commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_opacity", state.opacity)
-        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_color_modifier", state.color_modifier)
+        commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_blend_mode", state.blend_mode)
         commands.writeSettings(constants.SETTINGS_GROUP, f"{tool}_filled", state.filled)
 
     def _show_tool_state(self):
@@ -245,7 +245,7 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         toolbar.set_size(state.size)
         toolbar.set_opacity(state.opacity)
         toolbar.set_filled(state.filled)
-        toolbar.panel.set_color_modifier(state.color_modifier)
+        toolbar.panel.set_blend_mode(state.blend_mode)
 
     def _save_configure_settings(self):
         commands.writeSettings(constants.SETTINGS_GROUP, "store_on_source", self._settings.store_on_source)
@@ -292,7 +292,7 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         toolbar.size_changed.connect(partial(self._on_tool_state_changed, "size"))
         toolbar.opacity_changed.connect(partial(self._on_tool_state_changed, "opacity"))
         toolbar.filled_changed.connect(partial(self._on_tool_state_changed, "filled"))
-        toolbar.color_modifier_changed.connect(partial(self._on_tool_state_changed, "color_modifier"))
+        toolbar.blend_mode_changed.connect(partial(self._on_tool_state_changed, "blend_mode"))
         toolbar.font_family_changed.connect(partial(self._on_font_setting_changed, "font_family"))
         toolbar.font_size_changed.connect(partial(self._on_font_setting_changed, "font_size"))
         toolbar.font_bold_changed.connect(partial(self._on_font_setting_changed, "font_bold"))
@@ -393,10 +393,6 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         """Enable/disable tools whose RV event categories are currently disabled."""
         toolbar = self._dock.toolbar_widget
 
-        # Hide/show the toolbar depending on if the annotate category is enabled or not.
-        # isActive() is the authority on whether the user wants the toolbar open, so unrelated
-        # category-state events (e.g., menu-bar clicks) can't pop it open, and the
-        # toolbar comes back on its own once the category is re-enabled.
         if commands.isEventCategoryEnabled("annotate_category"):
             if self.isActive():
                 self._show_toolbar()
@@ -407,14 +403,15 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         dodge_on = commands.isEventCategoryEnabled("annotate_dodge_category")
         soft_erase_on = commands.isEventCategoryEnabled("annotate_softerase_category")
         hard_erase_on = commands.isEventCategoryEnabled("annotate_harderase_category")
+        airbrush_on = commands.isEventCategoryEnabled("annotate_airbrush_category")
         text_on = commands.isEventCategoryEnabled("annotate_text_category")
         sample_on = commands.isEventCategoryEnabled("annotate_sample_category")
 
-        toolbar.set_blend_mode_enabled(constants.ColorModifier.DARKEN, burn_on)
-        toolbar.set_blend_mode_enabled(constants.ColorModifier.ADDITIVE, dodge_on)
+        toolbar.set_blend_mode_enabled(constants.StampBlendMode.BURN, burn_on)
+        toolbar.set_blend_mode_enabled(constants.StampBlendMode.DODGE, dodge_on)
         toolbar.set_soft_erase_enabled(soft_erase_on)
-        # Disable the eraser tool entirely only when both erase modes are unavailable.
         toolbar.set_tool_enabled(constants.Tool.ERASER, hard_erase_on or soft_erase_on)
+        toolbar.set_tool_enabled(constants.Tool.BRUSH, airbrush_on)
         toolbar.set_tool_enabled(constants.Tool.TEXT, text_on)
         toolbar.set_tool_enabled(constants.Tool.EYEDROPPER, sample_on)
 
@@ -439,6 +436,8 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         event.reject()
 
     def _on_category_state_changed(self, event):
+        if self.isActive() and not commands.isEventCategoryEnabled("annotate_category"):
+            self.toggle()
         self._update_tool_availability()
         event.reject()
 

@@ -382,7 +382,7 @@ namespace IPCore
                 return result;
             }
 
-            void drawStampsToStrokeTexture(const CommandContext& context, Color color, const std::string& tipTexture, float hardness,
+            void drawStampsToStrokeTexture(const CommandContext& context, const Color& color, const std::string& tipTexture, float hardness,
                                            const std::vector<StampInstance>& stamps)
             {
                 const unsigned int textureId = BrushTextureManager::instance().getTexture(tipTexture);
@@ -444,6 +444,24 @@ namespace IPCore
                 context.strokeRender->unbindColorTexture();
             }
 
+            void compositeDodgeBurnStroke(const CommandContext& context, const Vec3f& gain)
+            {
+                GLPipeline* pipeline = context.glState->useGLProgram(texturePaintDodgeBurnGLProgram());
+                context.currentRender->bind();
+
+                int strokeUnit = 0;
+                pipeline->setUniformInt("stroke", 1, &strokeUnit);
+                pipeline->setUniformFloat("gain", 3, &gain[0]);
+                glActiveTexture(GL_TEXTURE0);
+                context.strokeRender->bindColorTexture(0);
+
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_ZERO, GL_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                renderFrameQuad(*context.glState, *pipeline, *context.currentRender);
+
+                context.strokeRender->unbindColorTexture();
+            }
+
             Color ghostAdjustedColor(const Command& command, const Color& color)
             {
                 const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(&command);
@@ -454,6 +472,26 @@ namespace IPCore
 
                 const auto& ghost = localCommand->ghostColor;
                 return {ghost.x, ghost.y, ghost.z, color.w * ghost.w};
+            }
+
+            Vec3f dodgeBurnGain(const Command& command, PolyLine::StampBlendMode blendMode, const Color& color)
+            {
+                const auto* localCommand = dynamic_cast<const PaintIPNode::LocalCommand*>(&command);
+                if (localCommand != nullptr && localCommand->ghostOn)
+                {
+                    const auto& ghost = localCommand->ghostColor;
+                    return {ghost.x, ghost.y, ghost.z};
+                }
+
+                constexpr float kMaxDodgeFactor = 2.0f;
+                constexpr float kMinBurnFactor = 0.25f;
+
+                const float intensity = color.w;
+                const bool isDodge = blendMode == PolyLine::StampBlendMode::Dodge;
+                const float fullOpacityFactor = isDodge ? kMaxDodgeFactor : kMinBurnFactor;
+                const float factor = 1.0f + (intensity * (fullOpacityFactor - 1.0f));
+
+                return {color.x * factor, color.y * factor, color.z * factor};
             }
         } // namespace
 
@@ -555,9 +593,14 @@ namespace IPCore
                     break;
                 }
                 case StampBlendMode::Normal:
-                case StampBlendMode::Additive:
                 {
                     compositeStroke(context, texturePaintStrokeGLProgram(), pcolor[3], nullptr);
+                    break;
+                }
+                case StampBlendMode::Dodge:
+                case StampBlendMode::Burn:
+                {
+                    compositeDodgeBurnStroke(context, dodgeBurnGain(*this, stampBlendMode, color));
                     break;
                 }
                 }
