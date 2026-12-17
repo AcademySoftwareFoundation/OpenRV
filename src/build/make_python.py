@@ -160,6 +160,17 @@ def patch_python_distribution(python_home: str) -> None:
         for lib_path in glob.glob(os.path.join(ZLIB_INSTALL_DIR, "lib", "libz*.dylib")):
             print(f"Copying {lib_path} to the python home")
             shutil.copy2(lib_path, os.path.join(python_home, "lib"), follow_symlinks=False)
+    elif ZLIB_INSTALL_DIR and platform.system() == "Linux":
+        # The zlib module has no RUNPATH, so it would load the system libz.so.1. Point it at the lib folder above
+        # lib-dynload and put RV's zlib there.
+        for zlib_module in glob.glob(os.path.join(python_home, "lib*", "python3*", "lib-dynload", "zlib*.so")):
+            module_lib_dir = os.path.dirname(os.path.dirname(os.path.dirname(zlib_module)))
+            for lib_path in glob.glob(os.path.join(ZLIB_INSTALL_DIR, "lib", "libz.so*")):
+                print(f"Copying {lib_path} to {module_lib_dir}")
+                shutil.copy2(lib_path, module_lib_dir, follow_symlinks=False)
+            patchelf_args = ["patchelf", "--set-rpath", "$ORIGIN/../..", zlib_module]
+            print(f"Executing {patchelf_args}")
+            subprocess.run(patchelf_args).check_returncode()
 
     python_interpreter_args = get_python_interpreter_args(python_home, VARIANT)
 
