@@ -162,9 +162,17 @@ SET(_qt_copy_message
 )
 MESSAGE(STATUS "${_qt_copy_message}")
 
+# Use the version of the Qt that was found instead of the CY*.cmake default. PARENT_SCOPE lets src/ see it.
 SET(RV_DEPS_QT_VERSION
     ${Qt6Core_VERSION}
-    CACHE STRING "Qt Version String"
+    CACHE STRING "Qt Version String" FORCE
+)
+SET(RV_DEPS_QT_VERSION
+    ${Qt6Core_VERSION}
+)
+SET(RV_DEPS_QT_VERSION
+    ${Qt6Core_VERSION}
+    PARENT_SCOPE
 )
 
 # Common to both Mac and Linux platforms
