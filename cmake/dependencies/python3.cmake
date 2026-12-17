@@ -140,6 +140,22 @@ IF(RV_TARGET_WINDOWS)
   LIST(APPEND _python3_make_command "${PYTHON_VERSION_MAJOR}${PYTHON_VERSION_MINOR}")
 ENDIF()
 
+# When RV builds zlib, Python's zlib module uses it too. On Windows, Python compiles zlib's sources into the interpreter (instead of CPython's externals).
+# Elsewhere, the module links RV's zlib (instead of the system one).
+SET(_python3_extra_depends
+    ""
+)
+IF(NOT RV_DEPS_ZLIB_FOUND)
+  IF(RV_TARGET_WINDOWS)
+    LIST(APPEND _python3_make_command "--zlib-source-dir")
+    LIST(APPEND _python3_make_command "${RV_DEPS_BASE_DIR}/RV_DEPS_ZLIB/src")
+  ELSE()
+    LIST(APPEND _python3_make_command "--zlib-install-dir")
+    LIST(APPEND _python3_make_command "${RV_DEPS_ZLIB_ROOT_DIR}")
+  ENDIF()
+  LIST(APPEND _python3_extra_depends RV_DEPS_ZLIB)
+ENDIF()
+
 IF(RV_VFX_PLATFORM STREQUAL CY2023)
   SET(_pyside_make_command_script
       "${PROJECT_SOURCE_DIR}/src/build/make_pyside.py"
@@ -530,7 +546,7 @@ EXTERNALPROJECT_ADD(
   INSTALL_DIR ${_install_dir}
   URL ${_python3_download_url}
   URL_MD5 ${_python3_download_hash}
-  DEPENDS OpenSSL::Crypto OpenSSL::SSL
+  DEPENDS OpenSSL::Crypto OpenSSL::SSL ${_python3_extra_depends}
   CONFIGURE_COMMAND ${_python3_make_command} --configure
   BUILD_COMMAND ${_python3_make_command} --build
   INSTALL_COMMAND ${_python3_make_command} --install

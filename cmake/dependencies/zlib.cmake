@@ -6,8 +6,8 @@
 
 RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_ZLIB" "${RV_DEPS_ZLIB_VERSION}" "" "" FORCE_LIB)
 
-# zlib has no CMake CONFIG files, so ALLOW_MODULE lets the built-in FindZLIB.cmake create ZLIB::ZLIB.  Also falls back to pkg-config (useful if ZLIB_ROOT points
-# to a keg-only Homebrew cellar).
+# zlib only ships CMake CONFIG files since 1.4, so ALLOW_MODULE lets the built-in FindZLIB.cmake create ZLIB::ZLIB for older installs.  Also falls back to
+# pkg-config (useful if ZLIB_ROOT points to a keg-only Homebrew cellar).
 RV_FIND_DEPENDENCY(
   TARGET
   ${_target}
@@ -33,11 +33,11 @@ SET(_download_hash
 IF(RV_TARGET_WINDOWS)
   IF(CMAKE_BUILD_TYPE MATCHES "^Debug$")
     SET(_zlibname
-        "zlibd"
+        "libzd"
     )
   ELSE()
     SET(_zlibname
-        "zlib"
+        "libz"
     )
   ENDIF()
 ELSE()

@@ -305,8 +305,8 @@ SET(RV_DEPS_WEBP_DOWNLOAD_HASH
 
 # zlib https://github.com/madler/zlib
 SET(RV_DEPS_ZLIB_VERSION
-    "1.3.1"
+    "1.4"
 )
 SET(RV_DEPS_ZLIB_DOWNLOAD_HASH
-    "127b8a71a3fb8bebe89df1080f15fdf6"
+    "0d487c793abc5a85351e72840bf9d8cb"
 )

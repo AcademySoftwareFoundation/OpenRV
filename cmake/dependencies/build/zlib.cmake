@@ -4,12 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# The patch comes from the ZLIB port in Vcpkg repository. The name of the patch is kept as is. See https://github.com/microsoft/vcpkg/tree/master/ports/zlib
-# Description: Fix unistd.h being incorrectly required when imported from a project defining HAVE_UNISTD_H=0
-SET(_patch_command
-    patch -p1 < ${CMAKE_CURRENT_SOURCE_DIR}/patch/zconf.h.cmakein_prevent_invalid_inclusions.patch && patch -p1 <
-    ${CMAKE_CURRENT_SOURCE_DIR}/patch/zconf.h.in_prevent_invalid_inclusions.patch
-)
+# Only the shared library is used. zlib builds the static library and its tests by default.
+LIST(APPEND _configure_options "-DZLIB_BUILD_STATIC=OFF")
+LIST(APPEND _configure_options "-DZLIB_BUILD_TESTING=OFF")
 
 EXTERNALPROJECT_ADD(
   ${_target}
@@ -20,7 +17,6 @@ EXTERNALPROJECT_ADD(
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   SOURCE_DIR ${RV_DEPS_BASE_DIR}/${_target}/src
   INSTALL_DIR ${_install_dir}
-  PATCH_COMMAND ${_patch_command}
   CONFIGURE_COMMAND ${CMAKE_COMMAND} ${_configure_options}
   BUILD_COMMAND ${_cmake_build_command}
   INSTALL_COMMAND ${_cmake_install_command}
@@ -31,15 +27,14 @@ EXTERNALPROJECT_ADD(
 )
 
 IF(RV_TARGET_WINDOWS)
-  # FFmpeg expects "zlib" in Release and Debug.
-  IF(CMAKE_BUILD_TYPE MATCHES "^Debug$")
-    ADD_CUSTOM_COMMAND(
-      TARGET ${_target}
-      POST_BUILD
-      COMMENT "Renaming the ZLIB import debug lib to the name FFmpeg is expecting (release name)"
-      COMMAND ${CMAKE_COMMAND} -E copy ${_implibpath} ${_lib_dir}/zlib.lib
-    )
-  ENDIF()
+  # zlib names its import lib libz.lib (libzd.lib in Debug). FFmpeg links "zlib.lib", and CMake's FindZLIB (used with ZLIB_ROOT) doesn't search for "libz", so
+  # copy it as zlib.lib.
+  ADD_CUSTOM_COMMAND(
+    TARGET ${_target}
+    POST_BUILD
+    COMMENT "Copying the ZLIB import lib to the name FFmpeg is expecting"
+    COMMAND ${CMAKE_COMMAND} -E copy ${_implibpath} ${_lib_dir}/zlib.lib
+  )
 ENDIF()
 
 RV_ADD_IMPORTED_LIBRARY(
