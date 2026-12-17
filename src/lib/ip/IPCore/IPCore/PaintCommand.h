@@ -85,19 +85,21 @@ namespace IPCore
         class CommandContext
         {
         public:
-            explicit CommandContext(TwkMath::Mat44f pid, TwkMath::Mat44f m, const GLFBO* i, const GLFBO* t, const GLFBO* c, GLState*& g,
-                                    bool hasSten, TwkMath::Vec4f sten = TwkMath::Vec4f(0.0), int imgW = 0, int imgH = 0)
+            explicit CommandContext(const TwkMath::Mat44f& projection, const TwkMath::Mat44f& modelview, const GLFBO* initial,
+                                    const GLFBO* texture, const GLFBO* current, const GLFBO* stroke, GLState*& state, bool stencil,
+                                    const TwkMath::Vec4f& stencilRect = TwkMath::Vec4f(0.0), int width = 0, int height = 0)
+                : hasStencil(stencil)
+                , stencilBox(stencilRect)
+                , projMatrix(projection)
+                , modelviewMatrix(modelview)
+                , initialRender(initial)
+                , currentTexture(texture)
+                , currentRender(current)
+                , strokeRender(stroke)
+                , glState(state)
+                , imageWidth(width)
+                , imageHeight(height)
             {
-                hasStencil = hasSten;
-                stencilBox = sten;
-                projMatrix = pid;
-                modelviewMatrix = m;
-                initialRender = i;
-                currentTexture = t;
-                currentRender = c;
-                glState = g;
-                imageWidth = imgW;
-                imageHeight = imgH;
             }
 
             ~CommandContext() {}
@@ -110,6 +112,7 @@ namespace IPCore
             const GLFBO* initialRender;
             const GLFBO* currentTexture;
             const GLFBO* currentRender;
+            const GLFBO* strokeRender;
             GLState* glState;
             int imageWidth;
             int imageHeight;
@@ -481,33 +484,20 @@ namespace IPCore
 
         struct PaintContext
         {
-            PaintContext()
-                : initialRender(0)
-                , tempRender1(0)
-                , tempRender2(0)
-                , cachedfbo(0)
-                , image(0)
-                , hasStencil(false)
-                , updateCache(true)
-                , cacheUpdated(false)
-                , lastCommand(0)
-                , commandExecuted(0)
-            {
-            }
-
-            const GLFBO* initialRender;
-            const GLFBO* tempRender1;
-            const GLFBO* tempRender2;
-            const GLFBO* cachedfbo;
-            const IPImage* image;
-            bool hasStencil;
-            TwkMath::Vec4f stencilBox;
-            bool updateCache;
-            bool cacheUpdated;
-            const Paint::Command* lastCommand;
+            const GLFBO* initialRender{nullptr};
+            const GLFBO* tempRender1{nullptr};
+            const GLFBO* tempRender2{nullptr};
+            const GLFBO* strokeRender{nullptr};
+            const GLFBO* cachedfbo{nullptr};
+            const IPImage* image{nullptr};
+            bool hasStencil{false};
+            TwkMath::Vec4f stencilBox{0.0f};
+            bool updateCache{true};
+            bool cacheUpdated{false};
+            const Paint::Command* lastCommand{nullptr};
             IPImage::PaintCommands commands;
-            GLState* glState;
-            size_t commandExecuted;
+            GLState* glState{nullptr};
+            size_t commandExecuted{0};
             float devicePixelRatio{1.0f};
         };
 
