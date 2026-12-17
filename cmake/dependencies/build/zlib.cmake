@@ -7,6 +7,8 @@
 # Only the shared library is used. zlib builds the static library and its tests by default.
 LIST(APPEND _configure_options "-DZLIB_BUILD_STATIC=OFF")
 LIST(APPEND _configure_options "-DZLIB_BUILD_TESTING=OFF")
+# zlib uses GNUInstallDirs, which picks lib64 on RHEL. zlib.cmake expects lib (FORCE_LIB).
+LIST(APPEND _configure_options "-DCMAKE_INSTALL_LIBDIR=lib")
 
 EXTERNALPROJECT_ADD(
   ${_target}
