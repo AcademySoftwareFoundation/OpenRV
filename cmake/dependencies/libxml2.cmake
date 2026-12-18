@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# Qt 6.5.12 Linux binaries link QtWebEngine against libxml2.so.2. Ship it so it does not need to be installed.
+# Qt 6.5.12+ Linux binaries link QtWebEngine against libxml2.so.2. Ship it so it does not need to be installed.
 
 RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_LIBXML2" "${RV_DEPS_LIBXML2_VERSION}" "" "" FORCE_LIB)
 
