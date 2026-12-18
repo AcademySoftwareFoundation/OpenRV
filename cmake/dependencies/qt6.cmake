@@ -289,6 +289,17 @@ IF(RV_TARGET_LINUX)
     )
   ENDFOREACH()
 
+  # Qt 6.5.4+ links QtCore against libzstd. Tells cmake/dependencies/CMakeLists.txt to build and ship it with zstd.cmake.
+  FILE(
+    STRINGS ${RV_DEPS_QT_LIB_DIR}/libQt6Core.so.6 _qt_core_zstd
+    REGEX "^libzstd\\.so\\.[0-9]+$"
+  )
+  IF(_qt_core_zstd)
+    SET(RV_DEPS_QT_NEEDS_ZSTD
+        TRUE
+    )
+  ENDIF()
+
   # Qt 6.5.4+ links QtWebEngine against the system libxml2 and libxslt. Ship them so RV does not need them installed.
   SET(_qt_webengine_core
       ${RV_DEPS_QT_LIB_DIR}/libQt6WebEngineCore.so.6
