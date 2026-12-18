@@ -310,3 +310,11 @@ SET(RV_DEPS_ZLIB_VERSION
 SET(RV_DEPS_ZLIB_DOWNLOAD_HASH
     "127b8a71a3fb8bebe89df1080f15fdf6"
 )
+
+# zstd https://github.com/facebook/zstd/releases (Linux only, when Qt links QtCore against libzstd)
+SET(RV_DEPS_ZSTD_VERSION
+    "1.5.7"
+)
+SET(RV_DEPS_ZSTD_DOWNLOAD_HASH
+    "780fc1896922b1bc52a4e90980cdda48"
+)
