@@ -1,15 +1,9 @@
 #
 name: Conan-OpenRV
 
+# The Conan build is not used on this release branch, so it only runs when started manually.
 on:
-  schedule:
-    # Midnight build every day
-    - cron: "0 0 * * *"
-  pull_request:
-    paths:
-      - '.github/workflows/conan.yml'
-      - 'openrvcore-conanfile.py'
-      - 'cmake/dependencies/**'
+  workflow_dispatch:
 
 env:
   SKIP_DEPS_CACHE: 'false'
