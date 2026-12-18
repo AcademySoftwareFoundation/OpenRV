@@ -4,10 +4,8 @@ name: Conan Upload Deps
 # uploads them to the ASWF Conan remote. Year-specific deps (CY2025.cmake)
 # are published under @openrv/vfx2025; year-independent deps (CYCOMMON.cmake)
 # under @openrv/common. Channel is driven by the `channel` field in
-# packages.yml. On pull_request (path-filtered to conan/** and this
-# workflow), the full matrix runs but upload + verify steps are skipped
-# (build-only validation). Actual uploads happen via workflow_dispatch
-# after the PR merges.
+# packages.yml. On this release branch it only runs through
+# workflow_dispatch, since the Conan build is not used here.
 #
 # Covers every platform in conan.yml's build matrix:
 #
@@ -39,11 +37,6 @@ name: Conan Upload Deps
 # pcre2 is windows_only and is only present in the Windows matrix.
 
 on:
-  pull_request:
-    paths:
-      - 'conan/**'
-      - '.github/workflows/conan-upload-deps.yml'
-
   workflow_dispatch:
     inputs:
       remote:
