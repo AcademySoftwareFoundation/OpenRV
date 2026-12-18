@@ -289,45 +289,6 @@ IF(RV_TARGET_LINUX)
     )
   ENDFOREACH()
 
-  # Qt 6.5.4+ links QtCore against libzstd. Tells cmake/dependencies/CMakeLists.txt to build and ship it with zstd.cmake.
-  FILE(
-    STRINGS ${RV_DEPS_QT_LIB_DIR}/libQt6Core.so.6 _qt_core_zstd
-    REGEX "^libzstd\\.so\\.[0-9]+$"
-  )
-  IF(_qt_core_zstd)
-    SET(RV_DEPS_QT_NEEDS_ZSTD
-        TRUE
-    )
-  ENDIF()
-
-  # Qt 6.5.4+ links QtWebEngine against the system libxml2 and libxslt. Ship them so they do not need to be installed.
-  SET(_qt_webengine_core
-      ${RV_DEPS_QT_LIB_DIR}/libQt6WebEngineCore.so.6
-  )
-  IF(EXISTS ${_qt_webengine_core})
-    FILE(
-      STRINGS ${_qt_webengine_core} _qt_webengine_system_libs
-      REGEX "^lib(xml2|xslt)\\.so\\.[0-9]+$"
-    )
-    LIST(REMOVE_DUPLICATES _qt_webengine_system_libs)
-    FOREACH(
-      _qt_webengine_system_lib
-      ${_qt_webengine_system_libs}
-    )
-      STRING(MAKE_C_IDENTIFIER ${_qt_webengine_system_lib} _lib_id)
-      FIND_LIBRARY(
-        _qt_webengine_${_lib_id}
-        NAMES ${_qt_webengine_system_lib} REQUIRED
-      )
-      MESSAGE(STATUS "Copying ${_qt_webengine_${_lib_id}} needed by QtWebEngine ...")
-      FILE(
-        COPY ${_qt_webengine_${_lib_id}}
-        DESTINATION ${RV_STAGE_LIB_DIR}
-        FOLLOW_SYMLINK_CHAIN
-      )
-    ENDFOREACH()
-  ENDIF()
-
   MESSAGE(STATUS "Copying Qt libexec files ...")
   FILE(
     COPY "${RV_DEPS_QT_LOCATION}/libexec"
