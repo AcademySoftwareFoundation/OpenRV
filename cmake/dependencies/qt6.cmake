@@ -300,7 +300,7 @@ IF(RV_TARGET_LINUX)
     )
   ENDIF()
 
-  # Qt 6.5.4+ links QtWebEngine against the system libxml2 and libxslt. Ship them so RV does not need them installed.
+  # Qt 6.5.4+ links QtWebEngine against the system libxml2 and libxslt. Ship them so they do not need to be installed.
   SET(_qt_webengine_core
       ${RV_DEPS_QT_LIB_DIR}/libQt6WebEngineCore.so.6
   )
