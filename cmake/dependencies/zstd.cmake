@@ -5,7 +5,7 @@
 #
 
 # Qt 6.5.4+ Linux binaries link QtCore against libzstd.so.1. Ship a recent build so the system one (1.4.4 on Rocky 8) is not loaded, since Python zstd packages
-# reject it as too old. Always built from source: finding the system zstd would defeat the purpose.
+# reject it as too old.
 
 RV_CREATE_STANDARD_DEPS_VARIABLES("RV_DEPS_ZSTD" "${RV_DEPS_ZSTD_VERSION}" "" "" FORCE_LIB)
 
