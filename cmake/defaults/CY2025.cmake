@@ -123,7 +123,7 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2025")
       "6"
   )
 
-  # Built and shipped on Linux with Qt 6.5.12 only, see cmake/dependencies/CMakeLists.txt.
+  # Built and shipped on Linux with the Qt versions that link against them, see cmake/dependencies/CMakeLists.txt.
 
   # libxml2 https://gitlab.gnome.org/GNOME/libxml2/-/releases (2.13 is the last series with the libxml2.so.2 soname that Qt links against)
   SET(RV_DEPS_LIBXML2_VERSION

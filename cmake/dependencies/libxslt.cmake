@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# Qt 6.5.12 Linux binaries link QtWebEngine against libxslt.so.1. Ship it, built against libxml2.cmake, so it does not need to be installed.
+# Qt 6.5.12+ Linux binaries link QtWebEngine against libxslt.so.1. Ship it, built against libxml2.cmake, so it does not need to be installed.
 
 SET(_libxml2_root_dir
     ${RV_DEPS_LIBXML2_ROOT_DIR}
