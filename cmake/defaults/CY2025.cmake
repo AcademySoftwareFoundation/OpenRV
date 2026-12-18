@@ -122,4 +122,30 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2025")
   SET(RV_DEPS_QT_MAJOR
       "6"
   )
+
+  # Built and shipped on Linux with the Qt versions that link against them, see cmake/dependencies/CMakeLists.txt.
+
+  # libxml2 https://gitlab.gnome.org/GNOME/libxml2/-/releases (2.13 is the last series with the libxml2.so.2 soname that Qt links against)
+  SET(RV_DEPS_LIBXML2_VERSION
+      "2.13.9"
+  )
+  SET(RV_DEPS_LIBXML2_DOWNLOAD_HASH
+      "ad95ba044a372e2f4c886cbac679e798"
+  )
+
+  # libxslt https://gitlab.gnome.org/GNOME/libxslt/-/releases (1.1.43 is the last release that builds with libxml2 2.13)
+  SET(RV_DEPS_LIBXSLT_VERSION
+      "1.1.43"
+  )
+  SET(RV_DEPS_LIBXSLT_DOWNLOAD_HASH
+      "5dc0179c81be7a3082b43030ecfdebd4"
+  )
+
+  # zstd https://github.com/facebook/zstd/releases
+  SET(RV_DEPS_ZSTD_VERSION
+      "1.5.7"
+  )
+  SET(RV_DEPS_ZSTD_DOWNLOAD_HASH
+      "780fc1896922b1bc52a4e90980cdda48"
+  )
 ENDIF()
