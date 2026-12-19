@@ -231,8 +231,22 @@ __rv_install_precommit_hooks() {
 
 # Update all path variables based on current RV_PATH_SUFFIX
 __rv_update_paths() {
-  RV_BUILD_DIR="${RV_HOME}/_build${RV_PATH_SUFFIX}"
-  RV_INST_DIR="${RV_HOME}/_install${RV_PATH_SUFFIX}"
+  if [ -n "${RV_BUILD_DIR_OVERRIDE:-}" ]; then
+    RV_BUILD_DIR="$RV_BUILD_DIR_OVERRIDE"
+    unset _RV_BUILD_DIR_DEFAULT
+  else
+    RV_BUILD_DIR="${RV_HOME}/_build${RV_PATH_SUFFIX}"
+    _RV_BUILD_DIR_DEFAULT="$RV_BUILD_DIR"
+  fi
+
+  if [ -n "${RV_INST_DIR_OVERRIDE:-}" ]; then
+    RV_INST_DIR="$RV_INST_DIR_OVERRIDE"
+    unset _RV_INST_DIR_DEFAULT
+  else
+    RV_INST_DIR="${RV_HOME}/_install${RV_PATH_SUFFIX}"
+    _RV_INST_DIR_DEFAULT="$RV_INST_DIR"
+  fi
+
   RV_APP_DIR="${RV_BUILD_DIR}/stage/app/bin"
   if [[ "$OSTYPE" == "darwin"* ]]; then
     RV_APP_DIR="${RV_BUILD_DIR}/stage/app/RV.app/Contents/MacOS"
@@ -315,6 +329,18 @@ rvrelease() {
 # VARIABLES
 RV_HOME="${RV_HOME:-$SCRIPT_HOME}"
 RV_BUILD_PARALLELISM="${RV_BUILD_PARALLELISM:-$(python3 -c 'import os; print(os.cpu_count())')}"
+
+# Defaults recorded by a previous invocation are not explicit overrides. Clear
+# them before capturing the current environment so re-sourcing can follow a
+# debug/release suffix change while user-provided paths remain stable.
+if [ -n "${_RV_BUILD_DIR_DEFAULT:-}" ] && [ "${RV_BUILD_DIR:-}" = "$_RV_BUILD_DIR_DEFAULT" ]; then
+  unset RV_BUILD_DIR
+fi
+if [ -n "${_RV_INST_DIR_DEFAULT:-}" ] && [ "${RV_INST_DIR:-}" = "$_RV_INST_DIR_DEFAULT" ]; then
+  unset RV_INST_DIR
+fi
+RV_BUILD_DIR_OVERRIDE="${RV_BUILD_DIR:-}"
+RV_INST_DIR_OVERRIDE="${RV_INST_DIR:-}"
 
 # Capture current build type before any variable declarations
 INIT_BUILD_TYPE="$RV_BUILD_TYPE"
