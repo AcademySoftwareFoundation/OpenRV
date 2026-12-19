@@ -1576,6 +1576,16 @@ namespace TwkMovie
 
         // Open the codec
         (*avCodecContext)->thread_count = m_io->codecThreads();
+
+        // Frame threading delays output by one frame per thread, which hurts
+        // the one-frame-at-a-time decoding RV does. Intra-only codecs such as
+        // ProRes and DNxHD can split each frame into slices instead, which
+        // uses the same cores without that delay.
+        const AVCodecDescriptor* codecDesc = avcodec_descriptor_get(avCodec->id);
+        if ((avCodec->capabilities & AV_CODEC_CAP_SLICE_THREADS) && codecDesc && (codecDesc->props & AV_CODEC_PROP_INTRA_ONLY))
+        {
+            (*avCodecContext)->thread_type = FF_THREAD_SLICE;
+        }
         if (avcodec_open2(*avCodecContext, avCodec, nullptr) < 0)
         {
             std::cerr << "ERROR: MovieFFMpeg: Failed to open codec '" << avCodec->name << "' for " << m_filename << '\n';
