@@ -25,6 +25,7 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <string>
 #include <iterator>
 #include <Mu/utf8_v2/unchecked.h>
 #include <Mu/utf8_v2/checked.h>
@@ -92,18 +93,15 @@ Pointer string_string_float(Mu::Thread& NODE_THREAD, float i)
 {
     Process* p = NODE_THREAD.process();
     MuLangContext* c = static_cast<MuLangContext*>(p->context());
-    char temp[40];
-    sprintf(temp, "%f", i);
-    return c->stringType()->allocate(temp);
+    // std::to_string formats like "%f" and has no fixed buffer for large values to overflow.
+    return c->stringType()->allocate(std::to_string(i));
 }
 
 Pointer string_string_double(Mu::Thread& NODE_THREAD, double i)
 {
     Process* p = NODE_THREAD.process();
     MuLangContext* c = static_cast<MuLangContext*>(p->context());
-    char temp[80];
-    sprintf(temp, "%f", i);
-    return c->stringType()->allocate(temp);
+    return c->stringType()->allocate(std::to_string(i));
 }
 
 Pointer string_string_byte(Mu::Thread& NODE_THREAD, char i)
