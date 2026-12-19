@@ -6317,7 +6317,7 @@ global bool debugGC = false;
 
     Menu mainMenu_part1 = newMenu(MenuItem[] {
         subMenu("File", MenuItem[] {
-            menuItem("New Session", "", "media_category", \: (void; Event ev) { newSession(nil); }, newSessionState),
+            menuItem("New Session", "key-down--control--n", "media_category", \: (void; Event ev) { newSession(nil); }, newSessionState),
             menuItem("Open...", "key-down--control--i", "media_category", addMovieOrImageSources(,true,false), enabledItem),
             menuItem("Merge...", "key-down--control--o", "media_category", addMovieOrImageSources(,true,true), enabledItem),
             menuItem("Open into Layer...", "", "media_category", addMovieOrImage(,addToClosestSource(,"explicit"),false), sourcesExistState),
