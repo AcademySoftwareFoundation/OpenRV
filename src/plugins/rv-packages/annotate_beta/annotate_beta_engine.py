@@ -11,13 +11,12 @@ from enum import IntFlag
 from functools import partial
 from typing import NamedTuple
 
-from PySide6 import QtCore, QtGui
-from rv import commands, extra_commands
-
 import annotate_beta_constants as constants
 import annotate_beta_history as history
 import annotate_beta_paint as paint
 from annotate_beta_types import PaintComponent, PaintFrame
+from PySide6 import QtCore, QtGui
+from rv import commands, extra_commands
 
 _PREFIX = {
     constants.Tool.RECT: "rect",

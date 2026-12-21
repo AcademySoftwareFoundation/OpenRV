@@ -7,9 +7,8 @@ import os
 import uuid
 from collections.abc import Iterable
 
-from rv import commands
-
 from annotate_beta_types import PaintComponent, PaintFrame
+from rv import commands
 
 BOX_PREFIXES = frozenset({"rect", "ellipse"})
 
