@@ -37,17 +37,20 @@
 
 deps:
   - name: zlib
-    version: "1.3.1"
+    version: "1.4"
     cci_folder: all
-    cci_ref: "81d301e3de9cc7c1aa8cf78245db291c99f5d7d9"
+    cci_ref: "a21d8b533ef56f100907a9fe61689204db1c58a5"
     options:
       "zlib/*:shared": "True"
 
   - name: minizip
     # zlib's contrib/minizip, same version as zlib above. Static, without bzip2, like the minizip OpenRV builds from zlib sources.
-    version: "1.3.1"
+    # No CCI minizip recipe lists 1.4. Newest recipe (lists 1.3.2), with 1.4 sources added through source_url.
+    version: "1.4"
     cci_folder: all
-    cci_ref: "4f657076b19d4169f19b0aea37326a72e077b62f"
+    cci_ref: "1c5ae043c8c8c69643fc9ca0d0daa7bff8b5a8dc"
+    source_url: "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz"
+    source_sha256: "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
     options:
       "minizip/*:shared": "False"
       "minizip/*:bzip2": "False"

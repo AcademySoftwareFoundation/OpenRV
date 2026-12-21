@@ -24,6 +24,8 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(ROOT_DIR)
 
 OPENSSL_OUTPUT_DIR = ""
+ZLIB_SOURCE_DIR = ""
+ZLIB_INSTALL_DIR = ""
 SOURCE_DIR = ""
 OUTPUT_DIR = ""
 TEMP_DIR = ""
@@ -153,6 +155,23 @@ def patch_python_distribution(python_home: str) -> None:
                 print(f"Copying {lib_path} to the python home")
                 shutil.copy(lib_path, os.path.join(python_home, "libs"))
 
+    if ZLIB_INSTALL_DIR and platform.system() == "Darwin":
+        # The zlib module links @rpath/libz*.dylib, which ensurepip below must find next to libpython.
+        for lib_path in glob.glob(os.path.join(ZLIB_INSTALL_DIR, "lib", "libz*.dylib")):
+            print(f"Copying {lib_path} to the python home")
+            shutil.copy2(lib_path, os.path.join(python_home, "lib"), follow_symlinks=False)
+    elif ZLIB_INSTALL_DIR and platform.system() == "Linux":
+        # The zlib module has no RUNPATH, so it would load the system libz.so.1. Point it at the lib folder above
+        # lib-dynload and put RV's zlib there.
+        for zlib_module in glob.glob(os.path.join(python_home, "lib*", "python3*", "lib-dynload", "zlib*.so")):
+            module_lib_dir = os.path.dirname(os.path.dirname(os.path.dirname(zlib_module)))
+            for lib_path in glob.glob(os.path.join(ZLIB_INSTALL_DIR, "lib", "libz.so*")):
+                print(f"Copying {lib_path} to {module_lib_dir}")
+                shutil.copy2(lib_path, module_lib_dir, follow_symlinks=False)
+            patchelf_args = ["patchelf", "--set-rpath", "$ORIGIN/../..", zlib_module]
+            print(f"Executing {patchelf_args}")
+            subprocess.run(patchelf_args).check_returncode()
+
     python_interpreter_args = get_python_interpreter_args(python_home, VARIANT)
 
     # -I : isolate Python from the user's environment
@@ -275,18 +294,35 @@ def configure() -> None:
 
             PKG_CONFIG_PATH.append(os.path.join(tcl_prefix, "lib", "pkgconfig"))
 
+        # Libraries the freshly built Python loads during the build (configure bakes these into RUNSHARED).
+        runtime_lib_dirs = []
+
+        if ZLIB_INSTALL_DIR:
+            zlib_include_dir = os.path.join(ZLIB_INSTALL_DIR, "include")
+            zlib_lib_dir = os.path.join(ZLIB_INSTALL_DIR, "lib")
+            # Ahead of the macOS SDK include dir, which has its own zlib.h.
+            CPPFLAGS.insert(0, f"-I{zlib_include_dir}")
+            LD_LIBRARY_PATH.insert(0, zlib_lib_dir)
+            configure_args.append(f"ZLIB_CFLAGS=-I{zlib_include_dir}")
+            configure_args.append(f"ZLIB_LIBS=-L{zlib_lib_dir} -lz")
+            runtime_lib_dirs.append(zlib_lib_dir)
+
         LDFLAGS = [f"-L{d}" for d in LD_LIBRARY_PATH]
 
         if OPENSSL_OUTPUT_DIR:
+            runtime_lib_dirs.append(os.path.join(OPENSSL_OUTPUT_DIR, LIB_DIR))
             if platform.system() == "Darwin":
                 configure_args.append(f"LC_RPATH={os.path.join(OPENSSL_OUTPUT_DIR, LIB_DIR)}")
                 configure_args.append(f"LDFLAGS={' '.join(LDFLAGS)}")
                 configure_args.append(f"CPPFLAGS={' '.join(CPPFLAGS)}")
-                configure_args.append(f"DYLD_LIBRARY_PATH={os.path.join(OPENSSL_OUTPUT_DIR, LIB_DIR)}")
             else:
                 # Linux (NOT Windows was checked before)
                 configure_args.append(f"LDFLAGS=-L{OPENSSL_OUTPUT_DIR}/{LIB_DIR}")
                 configure_args.append(f"CPPFLAGS=-I{OPENSSL_OUTPUT_DIR}/include")
+
+        if runtime_lib_dirs:
+            runtime_var = "DYLD_LIBRARY_PATH" if platform.system() == "Darwin" else "LD_LIBRARY_PATH"
+            configure_args.append(f"{runtime_var}={os.pathsep.join(runtime_lib_dirs)}")
 
         subprocess_env = {**os.environ}
         if platform.system() == "Darwin":
@@ -362,6 +398,9 @@ def build() -> None:
         }
         if OPENSSL_OUTPUT_DIR:
             subprocess_env["LC_RPATH"] = os.path.join(OPENSSL_OUTPUT_DIR, "lib")
+        if ZLIB_SOURCE_DIR:
+            # python.props only defaults zlibDir to the CPython externals when it is empty, and MSBuild reads environment variables as properties.
+            subprocess_env["zlibDir"] = os.path.join(ZLIB_SOURCE_DIR, "")
 
         subprocess.run(
             build_args,
@@ -589,6 +628,10 @@ if __name__ == "__main__":
 
     parser.add_argument("--source-dir", dest="source", type=pathlib.Path, required=True)
     parser.add_argument("--openssl-dir", dest="openssl", type=pathlib.Path, required=False)
+    # Windows: zlib source tree that Python compiles into its built-in zlib module.
+    parser.add_argument("--zlib-source-dir", dest="zlib_source", type=pathlib.Path, required=False)
+    # macOS and Linux: zlib install tree (include/, lib/) that the zlib module links.
+    parser.add_argument("--zlib-install-dir", dest="zlib_install", type=pathlib.Path, required=False)
     parser.add_argument("--temp-dir", dest="temp", type=pathlib.Path, required=True)
     parser.add_argument("--output-dir", dest="output", type=pathlib.Path, required=True)
 
@@ -615,6 +658,8 @@ if __name__ == "__main__":
     OUTPUT_DIR = args.output
     TEMP_DIR = args.temp
     OPENSSL_OUTPUT_DIR = args.openssl
+    ZLIB_SOURCE_DIR = args.zlib_source
+    ZLIB_INSTALL_DIR = args.zlib_install
     VARIANT = args.variant
     ARCH = args.arch
     VFX_PLATFORM = args.vfx_platform

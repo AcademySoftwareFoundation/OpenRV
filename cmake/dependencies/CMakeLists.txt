@@ -90,6 +90,7 @@ ELSEIF(RV_VFX_PLATFORM STRGREATER_EQUAL "CY2024")
 ENDIF()
 
 INCLUDE(openssl) # Python3 requirement
+INCLUDE(zlib) # Python3 requirement on Windows (built into the interpreter)
 INCLUDE(python3)
 INCLUDE(imgui)
 INCLUDE(nanobind)
@@ -114,7 +115,6 @@ IF(RV_TARGET_LINUX
   INCLUDE(vulkan)
 ENDIF()
 INCLUDE(imath)
-INCLUDE(zlib)
 INCLUDE(ffmpeg)
 INCLUDE(doctest)
 INCLUDE(jpegturbo) # jpegturbo huge advantage over jpeg is that it does come with CMake support!
