@@ -393,10 +393,6 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         """Enable/disable tools whose RV event categories are currently disabled."""
         toolbar = self._dock.toolbar_widget
 
-        # Hide/show the toolbar depending on if the annotate category is enabled or not.
-        # isActive() is the authority on whether the user wants the toolbar open, so unrelated
-        # category-state events (e.g., menu-bar clicks) can't pop it open, and the
-        # toolbar comes back on its own once the category is re-enabled.
         if commands.isEventCategoryEnabled("annotate_category"):
             if self.isActive():
                 self._show_toolbar()
@@ -407,14 +403,15 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         dodge_on = commands.isEventCategoryEnabled("annotate_dodge_category")
         soft_erase_on = commands.isEventCategoryEnabled("annotate_softerase_category")
         hard_erase_on = commands.isEventCategoryEnabled("annotate_harderase_category")
+        airbrush_on = commands.isEventCategoryEnabled("annotate_airbrush_category")
         text_on = commands.isEventCategoryEnabled("annotate_text_category")
         sample_on = commands.isEventCategoryEnabled("annotate_sample_category")
 
         toolbar.set_blend_mode_enabled(constants.StampBlendMode.BURN, burn_on)
         toolbar.set_blend_mode_enabled(constants.StampBlendMode.DODGE, dodge_on)
         toolbar.set_soft_erase_enabled(soft_erase_on)
-        # Disable the eraser tool entirely only when both erase modes are unavailable.
         toolbar.set_tool_enabled(constants.Tool.ERASER, hard_erase_on or soft_erase_on)
+        toolbar.set_tool_enabled(constants.Tool.BRUSH, airbrush_on)
         toolbar.set_tool_enabled(constants.Tool.TEXT, text_on)
         toolbar.set_tool_enabled(constants.Tool.EYEDROPPER, sample_on)
 
@@ -439,6 +436,8 @@ class AnnotateBetaMode(rvtypes.MinorMode):
         event.reject()
 
     def _on_category_state_changed(self, event):
+        if self.isActive() and not commands.isEventCategoryEnabled("annotate_category"):
+            self.toggle()
         self._update_tool_availability()
         event.reject()
 

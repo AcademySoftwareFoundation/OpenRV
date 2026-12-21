@@ -237,6 +237,8 @@ def hook_function(in_timeline: otio.schemadef.Annotation.Annotation, argument_ma
     except Exception:
         logging.warning("Unable to set Hold and Ghost properties")
 
+    blend_modes = {"normal": 0, "eraser": 1, "dodge": 2, "burn": 3}
+
     for layer in in_timeline.layers:
         if layer.is_unknown_schema:
             logging.warning(
@@ -275,17 +277,30 @@ def hook_function(in_timeline: otio.schemadef.Annotation.Annotation, argument_ma
                 pen_component,
                 {
                     "color": list(map(float, layer.rgba)),
-                    "brush": [layer.brush],
+                    "brush": [layer.brush.lower()],
                     "debug": 1,
                     "join": 3,
                     "cap": 1,
                     "splat": 0,
                     "mode": 0 if layer.type == "COLOR" else 1,
+                    "blendMode": [blend_modes.get(layer.blend_mode.lower(), 0)],
                     "startFrame": start_time,
                     "duration": duration,
                     "softDeleted": layer.soft_deleted,
                     "uuid": [layer.id],
                 },
+            )
+
+            brush_parameters = {
+                "hardness": layer.hardness,
+                "spacingBias": layer.spacing_bias,
+                "spacingJitter": layer.spacing_jitter,
+                "opacityJitter": layer.opacity_jitter,
+                "radiusJitter": layer.radius_jitter,
+                "rotationJitter": layer.rotation_jitter,
+            }
+            effectHook.add_rv_effect_props(
+                pen_component, {name: float(value) for name, value in brush_parameters.items() if value is not None}
             )
 
             points_property = f"{pen_component}.points"
