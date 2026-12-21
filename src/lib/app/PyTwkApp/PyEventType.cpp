@@ -144,7 +144,8 @@ namespace TwkApp
         {
             if (const RenderEvent* re = dynamic_cast<const RenderEvent*>(e))
             {
-                return re->device()->capabilities() & VideoDevice::FlippedImage ? Py_True : Py_False;
+                const bool isFlipped = (re->device()->capabilities() & VideoDevice::FlippedImage) != 0;
+                return PyBool_FromLong(isFlipped ? 1 : 0);
             }
             else
             {
@@ -152,7 +153,7 @@ namespace TwkApp
             }
         }
 
-        return Py_False;
+        return PyBool_FromLong(0);
     }
 
     static PyObject* subDomain(PyEventObject* self, PyObject* args)
