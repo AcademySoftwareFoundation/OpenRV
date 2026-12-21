@@ -1294,6 +1294,10 @@ namespace Rv
             filesAndOptionsRemote.emplace_back(IPCore::Application::mapToVar(arg));
         }
 
+        // Stop the eval/caching threads while the graph is being rewired (e.g. when adding a media representation), otherwise
+        // they can evaluate nodes that are not fully connected yet.
+        IPGraph::GraphEdit edit(s->graph());
+
         // silences broadcasting events below this constructor
         IPMu::RemoteRvCommand remoteRvCommand(s, "addSourceVerbose", filesAndOptionsRemote, tag);
 
