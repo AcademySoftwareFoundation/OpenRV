@@ -155,7 +155,7 @@ class AnnotateDrawEngine:
         self._text_cursor: QtGui.QTextCursor | None = None
         self._text_origin: _Vec2 | None = None  # image-space anchor of the active text box
         self._text_font_size = 0.0  # WCS font size of the active text box
-        self._text_depth_limit: float | None = None  # document pixels from the first baseline to the image bottom
+        self._text_depth_limit: float | None = None  # document pixels from the first baseline to the canvas bottom
         self._text_wrap_width = 0.0  # WCS line width of the active text box, 0 for no wrapping
         self._text_selecting = False  # True while the pointer drags a selection
         self._text_double_click_time: float | None = None  # time.monotonic() of the last word-selecting double click
@@ -907,7 +907,7 @@ class AnnotateDrawEngine:
         self._text_font_size = self._font_size()
         pixels_per_unit = self._TEXT_EDIT_PIXEL_SIZE / self._text_font_size
         wrap_width = 0.0
-        bottom_right = self._image_bottom_right(source_name)
+        bottom_right = self._canvas_bottom_right(source_name)
         if bottom_right:
             right_edge, bottom_edge = bottom_right
             wrap_width = max(0.0, right_edge - image_point.x)
@@ -924,19 +924,25 @@ class AnnotateDrawEngine:
             )
 
     @staticmethod
-    def _image_bottom_right(source_name) -> tuple[float, float] | None:
-        """Image-space (right x, bottom y) of the image, or None when they are unknown."""
-        # imageGeometry() returns the on-screen corners in the viewport space eventToImageSpace() takes.
+    def _canvas_bottom_right(source_name) -> tuple[float, float] | None:
+        """Image-space (right x, bottom y) of the visible canvas, or None when they are unknown."""
+        # The canvas is the view minus its margins (timeline and other overlays), in eventToImageSpace() device pixels.
         try:
-            corners = [
-                commands.eventToImageSpace(source_name, corner, True) for corner in commands.imageGeometry(source_name)
+            width, height = commands.viewSize()
+            left, right, top, bottom = commands.margins()
+            view_corners = [
+                (left, bottom),
+                (width - right, bottom),
+                (width - right, height - top),
+                (left, height - top),
             ]
+            corners = [commands.eventToImageSpace(source_name, corner, True) for corner in view_corners]
             return max(corner[0] for corner in corners), min(corner[1] for corner in corners)
         except Exception:
             return None
 
     def _insert_text(self, text, dry_run=False) -> bool:
-        """Insert text at the caret, unless it starts a line whose baseline is below the image bottom.
+        """Insert text at the caret, unless it starts a line whose baseline is below the canvas bottom.
 
         With dry_run, the text is never kept: this only reports whether it would fit.
         """
@@ -947,7 +953,7 @@ class AnnotateDrawEngine:
         cursor.beginEditBlock()
         cursor.insertText(text)
         cursor.endEditBlock()
-        fits = self._text_fits_in_image(height_before)
+        fits = self._text_fits_in_canvas(height_before)
         if fits and not dry_run:
             return True
         document.undo(cursor)
@@ -958,7 +964,7 @@ class AnnotateDrawEngine:
         return fits
 
     def _insert_fitting_start(self, text) -> bool:
-        """Insert the longest start of text that fits above the image bottom. Returns False when nothing fits."""
+        """Insert the longest start of text that fits above the canvas bottom. Returns False when nothing fits."""
         if self._insert_text(text):
             return True
         # More text never takes fewer lines, so the longest start that fits can be found by bisection.
@@ -971,7 +977,7 @@ class AnnotateDrawEngine:
                 too_long_length = length
         return fitting_length > 0 and self._insert_text(text[:fitting_length])
 
-    def _text_fits_in_image(self, height_before) -> bool:
+    def _text_fits_in_canvas(self, height_before) -> bool:
         if self._text_depth_limit is None:
             return True
         document = self._text_document
@@ -1124,7 +1130,7 @@ class AnnotateDrawEngine:
         return True
 
     def on_text_paste(self, event):
-        """Paste the clipboard's plain text, or as much of its start as fits above the image bottom."""
+        """Paste the clipboard's plain text, or as much of its start as fits above the canvas bottom."""
         if not self._text_active:
             event.reject()
             return
