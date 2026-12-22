@@ -88,6 +88,25 @@ IF(RV_VFX_PLATFORM STREQUAL "CY2023")
 ELSEIF(RV_VFX_PLATFORM STRGREATER_EQUAL "CY2024")
   INCLUDE(qt6)
 ENDIF()
+# Later Qt 6.5 Linux binaries link against libraries the Qt 6.5.3 binaries did not: libzstd since at least 6.5.8, libxml2 and libxslt since at least 6.5.12 (the
+# earliest versions checked). Build and ship them for those Qt versions.
+IF(RV_TARGET_LINUX
+   AND RV_VFX_PLATFORM STREQUAL "CY2025"
+)
+  IF(RV_DEPS_QT_VERSION VERSION_GREATER_EQUAL "6.5.8")
+    SET(_rv_ship_qt_zstd
+        TRUE
+    )
+    INCLUDE(zstd)
+  ENDIF()
+  IF(RV_DEPS_QT_VERSION VERSION_GREATER_EQUAL "6.5.12")
+    SET(_rv_ship_qt_libxml2
+        TRUE
+    )
+    INCLUDE(libxml2)
+    INCLUDE(libxslt) # depends on libxml2
+  ENDIF()
+ENDIF()
 
 INCLUDE(openssl) # Python3 requirement
 INCLUDE(python3)
@@ -195,6 +214,13 @@ MESSAGE(STATUS "Using PNG:           ${RV_DEPS_PNG_VERSION}")
 MESSAGE(STATUS "Using Python3:       ${RV_DEPS_PYTHON3_VERSION}")
 MESSAGE(STATUS "Using PySide:        ${RV_DEPS_PYSIDE_VERSION}")
 MESSAGE(STATUS "Using Qt:            ${RV_DEPS_QT_VERSION}")
+IF(_rv_ship_qt_libxml2)
+  MESSAGE(STATUS "Using libxml2:       ${RV_DEPS_LIBXML2_VERSION}")
+  MESSAGE(STATUS "Using libxslt:       ${RV_DEPS_LIBXSLT_VERSION}")
+ENDIF()
+IF(_rv_ship_qt_zstd)
+  MESSAGE(STATUS "Using zstd:          ${RV_DEPS_ZSTD_VERSION}")
+ENDIF()
 MESSAGE(STATUS "Using Raw:           ${RV_DEPS_RAW_VERSION}")
 MESSAGE(STATUS "Using Tiff:          ${RV_DEPS_TIFF_VERSION}")
 MESSAGE(STATUS "Using WebP:          ${RV_DEPS_WEBP_VERSION}")
