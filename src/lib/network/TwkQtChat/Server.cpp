@@ -25,31 +25,21 @@ namespace TwkQtChat
             fallbackCount = atoi(getenv("TWK_SERVER_PORT_FALLBACK_COUNT"));
         }
 
+        // Disable application-wide proxy if any for this QTcpServer
+        setProxy(QNetworkProxy::NoProxy);
+
+        // A port is free when listen() on it succeeds. Probing with a client connect is unreliable:
+        // on macOS 27 with Qt 6.5.3 and 6.8.3 a refused non-blocking connect reports EISCONN, so
+        // waitForConnected() returns true and every free port looked taken.
         for (int p = port; p <= port + fallbackCount; ++p)
         {
-            QTcpSocket probe;
-            probe.connectToHost(QHostAddress("127.0.0.1"), p);
-            if (probe.waitForConnected(300) && probe.isValid())
-            {
-                probe.disconnectFromHost();
-            }
-            else
+            if (listen(QHostAddress::Any, p))
             {
                 myPort = p;
                 break;
             }
         }
-        if (myPort)
-        {
-            // Disable application-wide proxy if any for this QTcpServer
-            setProxy(QNetworkProxy::NoProxy);
-
-            if (!listen(QHostAddress::Any, myPort))
-            {
-                cerr << "ERROR: RvNetwork could not listen to the network port " << port << " - " << errorString().toStdString() << endl;
-            }
-        }
-        else
+        if (!myPort)
         {
             cerr << "ERROR: RvNetwork: cannot find a free network port, tried " << port << "-" << port + fallbackCount << endl;
         }
