@@ -616,7 +616,7 @@ namespace Rv
             m_sourceEditor->hide();
         delete m_sourceEditor;
 
-        if (RvNetworkDialog* d = RvApp()->networkWindow())
+        if (RvNetworkDialog* d = RvApp()->existingNetworkWindow())
         {
             d->sessionDeleted(m_session->name().c_str());
         }
@@ -638,19 +638,7 @@ namespace Rv
             // reopen it and keep the application alive.
             RvApp()->setShuttingDown();
 
-            if (RvNetworkDialog* d = RvApp()->networkWindow())
-            {
-                if (d->serverRunning())
-                    d->shutdownServer();
-                d->close();
-            }
-
-            if (RvApp()->console())
-                RvApp()->console()->close();
-            if (RvApp()->prefDialog())
-                RvApp()->prefDialog()->close();
-            if (RvApp()->profileManager())
-                RvApp()->profileManager()->close();
+            RvApp()->closeExistingAuxiliaryWindows();
 
             RvSettings::cleanupGlobalSettings();
         }

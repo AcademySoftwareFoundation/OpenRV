@@ -11,6 +11,7 @@
 #include <TwkMediaLibrary/Library.h>
 #include <PyMediaLibrary/PyMediaLibrary.h>
 #include <QtCore/QTimer>
+#include <QtCore/QPointer>
 #include <IPCore/Application.h>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -95,9 +96,13 @@ namespace Rv
 
         RvConsoleWindow* console();
         RvNetworkDialog* networkWindow();
+
+        RvNetworkDialog* existingNetworkWindow() const { return m_networkDialog; }
+
         RvWebManager* webManager();
         RvPreferences* prefDialog();
         RvProfileManager* profileManager();
+        void closeExistingAuxiliaryWindows();
 
         //
         //  Set once the last document starts tearing down, so queued events
@@ -166,7 +171,7 @@ namespace Rv
         QTimer* m_newTimer;
         QTimer* m_lazyBuildTimer;
         Timer m_fireTimer;
-        RvPreferences* m_prefDialog;
+        QPointer<RvPreferences> m_prefDialog;
         RvProfileManager* m_profileDialog;
         QMenuBar* m_macMenuBar;
         QMenu* m_macRVMenu;
