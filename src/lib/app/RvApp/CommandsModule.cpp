@@ -531,6 +531,10 @@ namespace Rv
             throwBadArgumentException(NODE_THIS, NODE_THREAD, "nil filename");
 
         const TwkFB::FrameBuffer* sourceBuffer = session->currentFB();
+
+        if (!sourceBuffer)
+            throwMuException(NODE_THREAD, "no source image to export");
+
         std::unique_ptr<TwkFB::FrameBuffer> unpackedBuffer;
 
         if (sourceBuffer->dataType() >= TwkFB::FrameBuffer::PACKED_R10_G10_B10_X2)
@@ -1155,7 +1159,12 @@ namespace Rv
 
         const TwkFB::FrameBuffer* fb = name ? s->currentFB(name->c_str()) : s->currentFB();
 
-        if (fb && fb->uncrop())
+        if (!fb)
+        {
+            NODE_RETURN(p);
+        }
+
+        if (fb->uncrop())
         {
             //
             // Handle the case of an uncropped image. Reorient the coordinate
@@ -1190,7 +1199,7 @@ namespace Rv
         x = static_cast<int>(x + 0.5f) % fb->width();
         y = static_cast<int>(y + 0.5f) % fb->height();
 
-        if (!fb || x >= fb->width() || y >= fb->height() || x < 0 || y < 0)
+        if (x >= fb->width() || y >= fb->height() || x < 0 || y < 0)
         {
             return p;
         }
