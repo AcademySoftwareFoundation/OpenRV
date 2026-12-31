@@ -368,7 +368,7 @@ namespace Rv
         , m_newTimer(0)
         , m_lazyBuildTimer(0)
         , m_console(0)
-        , m_prefDialog(0)
+        , m_prefDialog()
         , m_profileDialog(0)
         , m_aboutAct(0)
         , m_prefAct(0)
@@ -1116,6 +1116,24 @@ namespace Rv
         m_timer->start(int(1.0 / 192.0 * 1000.0));
     }
 
+    void RvApplication::closeExistingAuxiliaryWindows()
+    {
+        // Shutdown must not instantiate dialogs, especially preferences whose
+        // original document parent may already have been destroyed.
+        if (m_networkDialog)
+        {
+            if (m_networkDialog->serverRunning())
+                m_networkDialog->shutdownServer();
+            m_networkDialog->close();
+        }
+        if (m_console)
+            m_console->close();
+        if (m_prefDialog)
+            m_prefDialog->close();
+        if (m_profileDialog)
+            m_profileDialog->close();
+    }
+
     RvProfileManager* RvApplication::profileManager()
     {
         if (!m_profileDialog)
@@ -1143,7 +1161,7 @@ namespace Rv
             m_prefDialog->move(x, y);
         }
 
-        return m_prefDialog;
+        return m_prefDialog.data();
     }
 
     void RvApplication::prefs()
